@@ -39,14 +39,12 @@ function Block({ block, caret }: { block: AnswerBlock; caret: ReactNode }) {
     return <AnswerCode language={block.language} text={block.text} caret={caret} />;
   }
   if (block.kind === 'list') {
+    // Each item takes the direction of its own words, and its number or bullet stands at its start: on the
+    // left for an English item in a Hebrew module, on the right for a Hebrew item of the same list.
     const items = block.items.map((runs, index) => (
-      <li key={index}><Runs runs={runs} caret={index === block.items.length - 1 ? caret : null} /></li>
+      <li key={index} dir="auto"><Runs runs={runs} caret={index === block.items.length - 1 ? caret : null} /></li>
     ));
-    // A list takes the direction of its own words, as each item does, so its numbers or bullets stand at
-    // the start of its items: an English list in a Hebrew module has them on the left.
-    return block.ordered
-      ? <ol dir="auto" start={block.start}>{items}</ol>
-      : <ul dir="auto">{items}</ul>;
+    return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;
   }
   const className = block.kind === 'heading' ? 'aic-answer-heading' : undefined;
   return <p className={className}><Runs runs={block.runs} caret={caret} /></p>;
