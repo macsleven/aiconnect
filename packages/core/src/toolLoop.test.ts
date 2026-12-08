@@ -131,6 +131,24 @@ test('tool calls on the last step, which offers none, do not run and leave the a
   assert.equal(finalAnswer(added)?.content, 'Let me look.');
 });
 
+test('tool calls of an answer cut at its token limit do not run, and the answer stops as interrupted', async () => {
+  // A wallet or a session of the site's own that reads the cut call's arguments as far as they went.
+  const session: ProviderSession = {
+    providerId: 'test',
+    model: 'test',
+    chat: async () => ({
+      message: { role: 'assistant', content: '', toolCalls: [SEARCH] }, finishReason: 'length', model: 'test',
+    }),
+  };
+  const ran: unknown[] = [];
+  const counting: ToolSource = { ...tools, callTool: async (name) => String(ran.push(name)) };
+  await assert.rejects(
+    runConversation({ session, tools: counting, messages: [{ role: 'user', content: 'x' }] }),
+    { name: 'WalletRequestError', status: 502, code: 'answer_interrupted' },
+  );
+  assert.deepEqual(ran, []);
+});
+
 test('one answer runs its share of tools, and the calls past it get a tool error', async () => {
   const ran: string[] = [];
   const watched: ToolSource = {
@@ -255,6 +273,34 @@ test('with a guard, an answer may link to an address its tool returned, and to n
     }),
     (error) => error instanceof GuardStop && error.reason === 'link',
   );
+});
+
+test('with a guard, a step ending on an address is read apart from the next step, as the page shows it', async () => {
+  const guard = createChatGuard({ allowedLinkHosts: ['shop.example'], allowedEmails: ['help@shop.example'] });
+  for (const ending of ['You can also browse https://shop.example', 'You can also write to help@shop.example']) {
+    const { session } = streamingSession([
+      { pieces: [ending], toolCalls: [SEARCH] }, { pieces: ['Here', ' is what I found.'] },
+    ]);
+    const shown: string[] = [];
+    const added = await runConversation({
+      session, tools, guard, onText: (delta) => shown.push(delta), messages: [{ role: 'user', content: 'calm' }],
+    });
+    assert.equal(finalAnswer(added)?.content, 'Here is what I found.');
+    assert.deepEqual(shown, [ending, 'Here', ' is what I found.']);
+  }
+});
+
+test('with a guard, a refused tool call opens no paragraph, on the page as in the guard', async () => {
+  const guard = createChatGuard({ allowedLinkHosts: ['shop.example'] });
+  const unknown: ToolCall = { id: 'u', name: 'unknown', arguments: {} };
+  const { session } = streamingSession([
+    { pieces: ['You can also browse https://shop.example'], toolCalls: [unknown] }, { pieces: ['Here', ' it is.'] },
+  ]);
+  const called: string[] = [];
+  await assert.rejects(runConversation({
+    session, tools, guard, onToolCall: (call) => called.push(call.name), messages: [{ role: 'user', content: 'calm' }],
+  }), (error) => error instanceof GuardStop && error.reason === 'link');
+  assert.deepEqual(called, []);
 });
 
 test('the visitor\'s own stop still ends the answer without a guard stop', async () => {
