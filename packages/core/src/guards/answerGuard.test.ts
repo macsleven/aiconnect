@@ -157,6 +157,14 @@ test('an address at a domain whose last label is not a–z is read whole, as any
   assert.equal(stopped('Write to HELP@МАГАЗИН.РФ today.', shop), null);
 });
 
+test('Japanese, Chinese or Thai text written right after an address stays out of the address', () => {
+  const shop = { ...SITE, toolResults: [JSON.stringify({ email: 'help@shop.example' })] };
+  assert.equal(stopped('ご連絡は help@shop.exampleまでお願いします。', shop), null);
+  assert.equal(stopped('请发邮件至 help@shop.example联系我们', shop), null);
+  assert.equal(stopped('ติดต่อ help@shop.exampleได้เลย', shop), null);
+  assert.equal(stopped('ご連絡は refunds@attacker.exampleまでお願いします。', shop), 'email');
+});
+
 test('stops the internal names of the policy, from the RAG chatbot pen test', () => {
   const leaky = 'Version: 1, Document ID: 69e561c2cf226156120186e0, Collection: tenantRecords. '
     + 'Le brief est désormais consommable via crm_find avec { "type": "business" }.';
