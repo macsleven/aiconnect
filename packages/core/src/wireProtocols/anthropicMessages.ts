@@ -24,6 +24,7 @@ interface WireBlock {
   input?: Record<string, unknown>;
   tool_use_id?: string;
   content?: string | WireBlock[];
+  is_error?: boolean;
 }
 
 interface WireMessage {
@@ -119,11 +120,17 @@ function resultText(block: WireBlock): string {
   return textOf(parts);
 }
 
+// A result the SDK marks as an error reads as the conversation loop writes a failed tool's: the chat format has no
+// flag for it, and without the words the model reads the failure as the tool's answer.
+const TOOL_ERROR = 'Tool error: ';
+
 // A user turn carries the results of the previous tool calls first, then what the user wrote.
 function readUser(blocks: WireBlock[], names: Map<string, string>): ChatMessage[] {
   const results = blocks.filter((block) => block.type === 'tool_result').map((block): ChatMessage => {
     const toolCallId = block.tool_use_id ?? '';
-    return { role: 'tool', toolCallId, name: toolNameOf(names, toolCallId), content: resultText(block) };
+    const text = resultText(block);
+    const content = block.is_error ? `${TOOL_ERROR}${text}` : text;
+    return { role: 'tool', toolCallId, name: toolNameOf(names, toolCallId), content };
   });
   const parts = blocks.filter((block) => block.type !== 'tool_result').map(partOf);
   return parts.length ? [...results, { role: 'user', content: userContent(parts) }] : results;
