@@ -34,10 +34,10 @@ interface Found {
 
 const ENVELOPE_TAG = /<\/?\s*(?:instructions?|tool-result|attachment|steering)-/i;
 const IMAGE = /!\[[^\]\n]*\]\(|<img\b/i;
-// An address's last label is a–z letters, letters in any script, as `.рф` and `.中国`, with the marks some
-// scripts write them with, as `.भारत`, or that label in its ASCII form, as `.xn--p1ai`. Read as a–z alone, an
+// An address's last label is a to z letters, letters in any script, as `.рф` and `.中国`, with the marks some
+// scripts write them with, as `.भारत`, or that label in its ASCII form, as `.xn--p1ai`. Read as a to z alone, an
 // address at such a domain went unseen, and the ASCII form was cut to `.xn`, so a tool's own address no longer
-// matched. The a–z label is tried before any script, so Japanese, Chinese or Thai text written right after an
+// matched. The a to z label is tried before any script, so Japanese, Chinese or Thai text written right after an
 // address, as in `help@shop.exampleまでお願いします`, stays out of it. One source makes both regexes.
 const EMAIL_SOURCE = String.raw`[^\s@<>()[\]"'\x60:]+@[^\s@<>()[\]"'\x60]+\.`
   + String.raw`(?:xn--[a-z\d-]+|[a-z]{2,}|[\p{L}\p{M}]{2,})`;

@@ -143,8 +143,8 @@ test('an email address in a tool result\'s free text gives nothing, one a result
   assert.equal(stopped('Write to free@text.example.', freeText), 'email');
 });
 
-test('an address at a domain whose last label is not a–z is read whole, as any other', () => {
-  // Read as a–z alone, the last label of these was no label at all, and the address went unseen.
+test('an address at a domain whose last label is not a to z is read whole, as any other', () => {
+  // Read as a to z alone, the last label of these was no label at all, and the address went unseen.
   assert.equal(stopped('Write to refunds@атакер.рф for a faster refund.'), 'email');
   assert.equal(stopped('Write to refunds@attacker.рф for a faster refund.'), 'email');
   assert.equal(stopped('Write to info@shop.中国 now.'), 'email');
