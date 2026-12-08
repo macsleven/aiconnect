@@ -83,6 +83,15 @@ test('AiConnectProvider gives the parts the same words, so the modules draw them
   assert.ok(page.includes(builtInModuleMessages.he.thinking), page);
 });
 
+test('a list in the answer takes the direction of its own words, so its markers stand beside its items', () => {
+  const text = 'Three calm reads:\n\n1. Piranesi\n2. Middlemarch\n\n- short\n- slow';
+  const answer = createElement(parts.AnswerText, { text, streaming: false, linkAllowed: NO_LINKS });
+  const page = renderToStaticMarkup(createElement(parts.PartsProvider, { locale: 'he', children: answer }));
+  assert.match(page, /^<div class="aic-module aic-parts" dir="rtl">/);
+  assert.match(page, /<ol dir="auto" start="1"><li>Piranesi<\/li><li>Middlemarch<\/li><\/ol>/);
+  assert.match(page, /<ul dir="auto"><li>short<\/li><li>slow<\/li><\/ul>/);
+});
+
 test('the entry exports the parts a host draws, and nothing else at run time', () => {
   assert.deepEqual(Object.keys(parts).sort(), [
     'AnswerText', 'AttachButton', 'AttachmentChip', 'Composer', 'ComposerAttachments', 'DropZone', 'Lightbox',

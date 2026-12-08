@@ -42,7 +42,11 @@ function Block({ block, caret }: { block: AnswerBlock; caret: ReactNode }) {
     const items = block.items.map((runs, index) => (
       <li key={index}><Runs runs={runs} caret={index === block.items.length - 1 ? caret : null} /></li>
     ));
-    return block.ordered ? <ol start={block.start}>{items}</ol> : <ul>{items}</ul>;
+    // A list takes the direction of its own words, as each item does, so its numbers or bullets stand at
+    // the start of its items: an English list in a Hebrew module has them on the left.
+    return block.ordered
+      ? <ol dir="auto" start={block.start}>{items}</ol>
+      : <ul dir="auto">{items}</ul>;
   }
   const className = block.kind === 'heading' ? 'aic-answer-heading' : undefined;
   return <p className={className}><Runs runs={block.runs} caret={caret} /></p>;
