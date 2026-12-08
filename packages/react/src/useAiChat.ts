@@ -18,7 +18,7 @@ import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 import { useAiConnect } from './AiConnectProvider.tsx';
 import { failureText } from './messages.ts';
 import type { FailureMessages, ModuleMessages } from './messages.ts';
-import { appendAnswer } from './answerSteps.ts';
+import { appendAnswer, withAnswer } from './answerSteps.ts';
 import { withinRequestBudget } from './transcriptBudget.ts';
 
 export interface ToolActivity {
@@ -104,16 +104,16 @@ interface QuestionRun {
 }
 
 // Runs one question on the visitor's model and keeps the exchange in the transcript. A question that
-// was stopped or failed adds nothing to it.
+// was stopped or failed adds nothing to it, nor does an answer that ended without a word.
 async function answerQuestion({ session, tools, guard, transcript, asked, controller, setTurns }: QuestionRun) {
-  const added = await runConversation({
+  const added = withAnswer(await runConversation({
     session,
     tools,
     guard,
     messages: withinRequestBudget([...transcript.current, asked]),
     signal: controller.signal,
     ...lastTurnHooks(setTurns, controller.signal, guard),
-  });
+  }));
   transcript.current = [...transcript.current, asked, ...added];
 }
 
