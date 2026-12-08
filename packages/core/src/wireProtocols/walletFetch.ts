@@ -77,6 +77,9 @@ function streamResponse(protocol: WireProtocol, answer: WalletAnswer, context: A
 }
 
 async function answer(protocol: WireProtocol, wire: WireRequest, session: ProviderSession, signal: AbortSignal) {
+  // A request the SDK stopped while the site connected, as the visitor approved it in the wallet, asks nothing:
+  // its signal no longer tells its listeners.
+  signal.throwIfAborted();
   // Stopped by the SDK's signal, or by the SDK cancelling the stream it reads.
   const controller = new AbortController();
   signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
