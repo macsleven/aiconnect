@@ -61,3 +61,18 @@ test('the SDK\'s stop before the visitor approves the site leaves no answer runn
   await settle();
   assert.equal(wallet.chats.length, 0);
 });
+
+test('a request stopped while the visitor has not approved the site rejects at once', async () => {
+  const wallet = approvingWallet();
+  const controller = new AbortController();
+  const asked = wallet.fetch(CHAT_URL, {
+    method: 'POST',
+    signal: controller.signal,
+    body: JSON.stringify({ model: 'x', messages: [{ role: 'user', content: 'Hi' }] }),
+  });
+  await settle();
+  controller.abort();
+  // The visitor never approves: the request settles on the abort alone.
+  await assert.rejects(asked, (error) => (error as Error).name === 'AbortError');
+  assert.equal(wallet.chats.length, 0);
+});
