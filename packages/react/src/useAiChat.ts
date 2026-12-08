@@ -262,11 +262,12 @@ export function useAiChat({ system, tools, guards }: UseAiChatOptions) {
     setFailure(null);
   }, [system]);
 
-  // Takes back the last turn when it failed with nothing to show, so asking it again does not repeat it.
+  // Takes back the last turn when it failed before any text of its answer, so asking it again does not repeat it.
+  // The tool cards it shows go with it, since the question asked again runs its tools again.
   const dropFailedTurn = useCallback(() => {
     setTurns((current) => {
       const last = current.at(-1);
-      return last && !last.answer && last.tools.length === 0 ? current.slice(0, -1) : current;
+      return last && !last.answer ? current.slice(0, -1) : current;
     });
     setFailure(null);
   }, []);

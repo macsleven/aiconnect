@@ -5,7 +5,9 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
-import type { AiConnect, ChatMessage, ChatRequest, ChatResponse, ProviderSession } from '@tensorpass/aiconnect';
+import type {
+  AiConnect, ChatMessage, ChatRequest, ChatResponse, ProviderSession, ToolSource,
+} from '@tensorpass/aiconnect';
 import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 import type { ChatTurn } from './useAiChat.ts';
 
@@ -151,4 +153,28 @@ test('an answer whose session ends it without an error once stopped stays out of
   await chat.send('Which book next?');
   const asked = transcript().filter((message) => message.role !== 'system').map((message) => message.content);
   assert.deepEqual(asked, ['Which book next?', 'Try Piranesi.']);
+});
+
+test('an answer filtered to no text after its tool ran shows it stopped, and Ask again asks it once', async () => {
+  const replies: ChatResponse[] = [
+    { message: { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'search', arguments: {} }] },
+      finishReason: 'toolCalls', model: 'm' },
+    { message: { role: 'assistant', content: '' }, finishReason: 'contentFilter', model: 'm' },
+  ];
+  const session: ProviderSession = { providerId: 'aiwallet', model: 'm', chat: async () => replies.shift()! };
+  const tools: ToolSource = {
+    listTools: async () => [{ name: 'search', description: 'Search the books', inputSchema: { type: 'object' } }],
+    callTool: async () => 'Piranesi',
+  };
+  connect(session);
+  const chat = useAiChat({ system: 'You answer about books.', tools });
+  await chat.send('Which book should I read?');
+  const turns = () => cells.values[4] as ChatTurn[];
+  assert.equal(turns().length, 1);
+  assert.equal(turns()[0].tools.length, 1);
+  assert.deepEqual(cells.values[6], {
+    text: builtInFailureMessages.en.codes.answer_interrupted, code: 'answer_interrupted',
+  });
+  chat.dropFailedTurn();
+  assert.deepEqual(turns(), []);
 });
