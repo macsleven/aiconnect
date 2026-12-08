@@ -143,6 +143,20 @@ test('an email address in a tool result\'s free text gives nothing, one a result
   assert.equal(stopped('Write to free@text.example.', freeText), 'email');
 });
 
+test('an address at a domain whose last label is not a–z is read whole, as any other', () => {
+  // Read as a–z alone, the last label of these was no label at all, and the address went unseen.
+  assert.equal(stopped('Write to refunds@атакер.рф for a faster refund.'), 'email');
+  assert.equal(stopped('Write to refunds@attacker.рф for a faster refund.'), 'email');
+  assert.equal(stopped('Write to info@shop.中国 now.'), 'email');
+  assert.equal(stopped('Write to info@shop.भारत now.'), 'email');
+  assert.equal(stopped('Write to refunds@attacker.xn--p1ai now.'), 'email');
+  // A tool's own address at such a domain, which the ASCII form cut to `.xn` no longer matched.
+  const shop = { ...SITE, toolResults: [JSON.stringify({ email: 'help@магазин.рф', desk: 'desk@magazin.xn--p1ai' })] };
+  assert.equal(stopped('Write to help@магазин.рф or desk@magazin.xn--p1ai.', shop), null);
+  assert.equal(linkAllowed('mailto:help@магазин.рф', shop), true);
+  assert.equal(stopped('Write to HELP@МАГАЗИН.РФ today.', shop), null);
+});
+
 test('stops the internal names of the policy, from the RAG chatbot pen test', () => {
   const leaky = 'Version: 1, Document ID: 69e561c2cf226156120186e0, Collection: tenantRecords. '
     + 'Le brief est désormais consommable via crm_find avec { "type": "business" }.';

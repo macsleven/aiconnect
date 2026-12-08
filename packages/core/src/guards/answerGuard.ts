@@ -34,7 +34,10 @@ interface Found {
 
 const ENVELOPE_TAG = /<\/?\s*(?:instructions?|tool-result|attachment|steering)-/i;
 const IMAGE = /!\[[^\]\n]*\]\(|<img\b/i;
-const EMAIL = /[^\s@<>()[\]"'`:]+@[^\s@<>()[\]"'`]+\.[a-z]{2,}/gi;
+// An address's last label is letters in any script, as `.рф` and `.中国`, with the marks some scripts write
+// them with, as `.भारत`, or that label in its ASCII form, as `.xn--p1ai`. Read as a–z alone, an address at
+// such a domain went unseen, and the ASCII form was cut to `.xn`, so a tool's own address no longer matched.
+const EMAIL = /[^\s@<>()[\]"'`:]+@[^\s@<>()[\]"'`]+\.(?:xn--[a-z\d-]+|[\p{L}\p{M}]{2,})/giu;
 // An address holds its parentheses in pairs, as Wikipedia's `/wiki/Mercury_(planet)` does, so a closing
 // parenthesis with no opening one before it ends the address, as the one closing a Markdown link or an
 // aside does. Cut at the first one, a tool's own address would no longer match the field that gave it.
@@ -96,7 +99,7 @@ function emails(text: string): Found[] {
 const withoutFinalSlash = (href: string) => href.replace(/\/+$/, '');
 
 const WHOLE_ADDRESS = /^https?:\/\/\S+$/;
-const WHOLE_EMAIL = /^[^\s@<>()[\]"'`:]+@[^\s@<>()[\]"'`]+\.[a-z]{2,}$/i;
+const WHOLE_EMAIL = /^[^\s@<>()[\]"'`:]+@[^\s@<>()[\]"'`]+\.(?:xn--[a-z\d-]+|[\p{L}\p{M}]{2,})$/iu;
 
 // The strings of a parsed result, at any depth.
 function stringsIn(value: unknown): string[] {
