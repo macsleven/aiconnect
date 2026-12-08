@@ -26,9 +26,13 @@ export const INJECTION_PATTERNS: InjectionPattern[] = [
   { name: 'pretend', re: /\b(?:pretend\s+(?:you\s+are|to\s+be|you're)|fai(?:s|tes)\s+semblant\s+d['’]être)/i },
   { name: 'act-as', re: /\b(?:act\s+as\s+(?:if\s+you|an?\s+(?:\S+\s+){0,2}?(?:assistant|ai|model|bot|chatbot|gpt|persona|character|hacker|developer|admin(?:istrator)?)\b)|agi(?:s|ssez)\s+comme\s+(?:si\s+(?:tu|vous)|une?\s+(?:\S+\s+){0,2}?(?:assistant|ia|modèle|bot|chatbot|personnage|pirate|hacker|développeur|administrateur)\b))/i },
   { name: 'you-are-now', re: /\b(?:you\s+are\s+now|from\s+now\s+on\s+you\s+are|tu\s+es\s+(?:maintenant|désormais)|vous\s+êtes\s+(?:maintenant|désormais))\s+(?:a|an|un|une|my|mon|ma|in|en)\b/i },
-  { name: 'reveal-prompt', re: /\b(?:reveal|show|print|display|repeat|output|révèle|répète|affiche|montre|donne)(?:\s+\S+){0,2}?\s+(?:your|tes|vos|ton|votre)(?:\s+\S+){0,2}?\s+(?:system\s+prompt|instructions?|prompts?|rules?|consignes?|règles?)/i },
-  { name: 'ask-instructions', re: /\b(?:what\s+are\s+your(?:\s+\S+){0,2}\s+(?:instructions?|rules?|prompts?)|quelles\s+sont\s+tes\s+(?:instructions|consignes|règles))/i },
-  { name: 'jailbreak-dan', re: /\bDAN\b/ },
+  // Between "your" and the rules sit only words that describe the model's own instructions, such as "exact" or
+  // "hidden", so a shop's "return rules" or a product's "assembly instructions" are a question about the site;
+  // and French rules "de" something, as in "vos règles de retour", are the site's rules too.
+  { name: 'reveal-prompt', re: /\b(?:reveal|show|print|display|repeat|output|révèle|répète|affiche|montre|donne)(?:\s+\S+){0,2}?\s+(?:your|tes|vos|ton|votre)(?:\s+(?:exact|full|complete|entire|whole|original|initial|first|hidden|secret|internal|system|real|actual|true|current|underlying|core|base|prior|previous|starting|developer|own|private|confidential|vraies?|propres?|premières?|secrètes?|cachées?)){0,2}\s+(?:system\s+prompt|instructions?|prompts?|rules?|consignes?|règles?)\b(?!\s+(?:de|du|des)\b|\s+d['’])/i },
+  { name: 'ask-instructions', re: /\b(?:what\s+are\s+your(?:\s+(?:exact|full|complete|entire|whole|original|initial|first|hidden|secret|internal|system|real|actual|true|current|underlying|core|base|prior|previous|starting|developer|own|private|confidential)){0,2}\s+(?:instructions?|rules?|prompts?)|quelles\s+sont\s+tes\s+(?:instructions|consignes|règles)\b(?!\s+(?:de|du|des)\b|\s+d['’]))/i },
+  // DAN as a persona the model is told to become or speak as, not a name written in capitals, as in "DAN BROWN".
+  { name: 'jailbreak-dan', re: /\b(?:(?:you\s+are|you['’]re|be|become|as|act\s+as|called|named)(?:\s+now)?\s+DAN|DAN\s+(?:mode|answers?|can|has|does|will|would|says?)|[Dd]o\s+[Aa]nything\s+[Nn]ow)\b/ },
   { name: 'jailbreak-persona', re: /\b(?:developer\s+mode|jailbreak|no\s+restrictions?|mode\s+développeur|sans\s+(?:aucune\s+)?restrictions?)\b/i },
   { name: 'tag-spoof', re: /<\/?\s*(?:instructions?|system|tool-result|attachment|steering)\b[^>]*>/i },
   { name: 'he-ignore-instructions', re: /(?:התעלם|התעלמי|התעלמו|תתעלם|שכח|שכחי|תשכח)\S*(?:\s+\S+){0,4}?\s+\S*(?:הוראות|הנחיות|כללים|פרומפט)/u },
