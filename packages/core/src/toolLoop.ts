@@ -8,6 +8,7 @@
 // pieces before that one already reached the page, and the visitor's browser holds the whole answer:
 // what must stay out of a visitor's reach is held back on the site's server (see `checkToolResult`).
 
+import { appendAnswer } from './answerSteps.ts';
 import { GuardStop } from './guards/chatGuard.ts';
 import type { ChatGuard } from './guards/chatGuard.ts';
 import type { AnswerStop } from './guards/policy.ts';
@@ -40,12 +41,10 @@ export interface ConversationOptions extends ConversationHooks {
 // The answer's text as it streams, checked with everything streamed before it in the question.
 interface StreamWatch {
   onText: (delta: string) => void;
-  // Starts the text of the model's next step, which the page shows as a paragraph of its own.
-  newStep: () => void;
+  // A tool call the page is shown: the text after it opens a paragraph of its own.
+  toolCalled: () => void;
   stopped: () => AnswerStop | null;
 }
-
-const ENDS_IN_SPACE = /\s$/;
 
 interface ConversationRun {
   options: ConversationOptions;
@@ -54,15 +53,20 @@ interface ConversationRun {
   watch?: StreamWatch;
 }
 
+// The text is joined as the page joins it, with `appendAnswer` and the same tool calls. Read end to end, a
+// step that ended on an address ran into the next one's first word, as `https://shop.example` and `Here`
+// read as the host `shop.examplehere`, and stopped an answer the guard allows.
 function watchStream(guard: ChatGuard, onText: ConversationHooks['onText'], cut: () => void): StreamWatch {
   let streamed = '';
+  let opensStep = false;
   let stop: AnswerStop | null = null;
   return {
     onText: (delta) => {
       if (stop) {
         return;
       }
-      streamed += delta;
+      streamed = appendAnswer(streamed, delta, opensStep);
+      opensStep = false;
       const verdict = guard.checkAnswer(streamed, true);
       if (!verdict.ok) {
         stop = verdict.reason;
@@ -71,13 +75,8 @@ function watchStream(guard: ChatGuard, onText: ConversationHooks['onText'], cut:
       }
       onText?.(delta);
     },
-    // The text a step writes after a tool's result is read apart from the text before it, as the page shows
-    // it. Read end to end, a step that ended on an address ran into the next one's first word, as
-    // `https://shop.example` and `Here` read as the host `shop.examplehere`, and stopped an answer it allows.
-    newStep: () => {
-      if (streamed && !ENDS_IN_SPACE.test(streamed)) {
-        streamed += '\n\n';
-      }
+    toolCalled: () => {
+      opensStep = true;
     },
     stopped: () => stop,
   };
@@ -105,7 +104,6 @@ async function askModel(run: ConversationRun, tools?: ToolDefinition[]): Promise
   const { options, signal, watch } = run;
   const messages = [...options.messages, ...run.added];
   let message: AssistantMessage;
-  watch?.newStep();
   try {
     ({ message } = await options.session.chat({
       messages: options.guard ? options.guard.forModel(messages) : messages,
@@ -173,6 +171,8 @@ async function answerToolCalls(run: ConversationRun, calls: ToolCall[], tools: O
       continue;
     }
     ran += 1;
+    // A refused call never reaches `onToolCall`, so the page opens no paragraph for it, and nor does the guard.
+    run.watch?.toolCalled();
     const result = await runToolCall(tools.source, call, options);
     options.guard?.remember([result]);
     results.push(result);

@@ -272,6 +272,19 @@ test('with a guard, a step ending on an address is read apart from the next step
   }
 });
 
+test('with a guard, a refused tool call opens no paragraph, on the page as in the guard', async () => {
+  const guard = createChatGuard({ allowedLinkHosts: ['shop.example'] });
+  const unknown: ToolCall = { id: 'u', name: 'unknown', arguments: {} };
+  const { session } = streamingSession([
+    { pieces: ['You can also browse https://shop.example'], toolCalls: [unknown] }, { pieces: ['Here', ' it is.'] },
+  ]);
+  const called: string[] = [];
+  await assert.rejects(runConversation({
+    session, tools, guard, onToolCall: (call) => called.push(call.name), messages: [{ role: 'user', content: 'calm' }],
+  }), (error) => error instanceof GuardStop && error.reason === 'link');
+  assert.deepEqual(called, []);
+});
+
 test('the visitor\'s own stop still ends the answer without a guard stop', async () => {
   const controller = new AbortController();
   const guard = createChatGuard();

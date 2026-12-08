@@ -8,7 +8,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
-import { createChatGuard, failureCodeOf, GuardStop, runConversation } from '@tensorpass/aiconnect';
+import { appendAnswer, createChatGuard, failureCodeOf, GuardStop, runConversation } from '@tensorpass/aiconnect';
 import type {
   AiConnect, ChatGuard, ChatMessage, ConnectionState, ContentPart, ConversationHooks, GuardPolicy, ProviderSession,
   ToolCall, ToolSource, WalletFailureCode,
@@ -18,7 +18,6 @@ import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 import { useAiConnect } from './AiConnectProvider.tsx';
 import { failureText } from './messages.ts';
 import type { FailureMessages, ModuleMessages } from './messages.ts';
-import { appendAnswer } from './answerSteps.ts';
 import { withinRequestBudget } from './transcriptBudget.ts';
 
 export interface ToolActivity {
@@ -64,8 +63,9 @@ function updateLast(turns: ChatTurn[], change: (turn: ChatTurn) => ChatTurn): Ch
 }
 
 // Writes the conversation's progress into the last turn, as the answer streams and the tools run. The
-// words the model writes after a tool's result start a paragraph of their own. A conversation that was
-// stopped writes nothing more, so a question sent right after it keeps its own turn.
+// words the model writes after a tool call start a paragraph of their own: `appendAnswer` joins them after
+// the same tool calls as the answer guard does, so the guard reads the answer as the turn shows it. A
+// conversation that was stopped writes nothing more, so a question sent right after it keeps its own turn.
 function lastTurnHooks(
   setTurns: Dispatch<SetStateAction<ChatTurn[]>>, signal: AbortSignal, guard: ChatGuard,
 ): ConversationHooks {
