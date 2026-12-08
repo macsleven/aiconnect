@@ -183,10 +183,12 @@ function read(raw: Record<string, unknown>): WireRequest {
   };
 }
 
-// The protocol counts cached input apart from the rest.
+// The protocol counts cached input apart from the rest. A message and its `message_delta` always carry the
+// counts: the Anthropic SDK adds the delta's to the message it builds, and the Vercel AI SDK refuses either
+// without them, so an answer whose provider counted nothing counts zero.
 function wireUsage(usage: Usage | undefined) {
   if (!usage) {
-    return undefined;
+    return { ...NOTHING_COUNTED, cache_read_input_tokens: 0 };
   }
   return {
     input_tokens: usage.inputTokens - usage.cachedInputTokens,
