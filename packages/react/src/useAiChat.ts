@@ -172,9 +172,12 @@ async function askedMessage(question: AskedQuestion, context: SendContext): Prom
   return { role: 'user', content: [...text, ...parts] };
 }
 
-// Sends one question and writes its outcome: the answer, the guard's safe answer, or the failure.
+// Sends one question and writes its outcome: the answer, the guard's safe answer, or the failure. A question sent
+// while an answer runs, as from a module's `ask` handle, stops that answer as `stop` does: it would otherwise go on
+// writing into the new question's turn, and join the transcript after it once it ends.
 async function sendQuestion(question: AskedQuestion, context: SendContext): Promise<void> {
   const { connection, guard, tools, transcript, abort, setTurns, setFailure, setBusy, copy, failures } = context;
+  abort.current?.abort();
   const controller = new AbortController();
   abort.current = controller;
   setBusy(true);
