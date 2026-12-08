@@ -64,7 +64,8 @@ const SKIPPED_BLOCKS = new Set(['thinking', 'redacted_thinking']);
 
 const TOOL_CHOICES: Record<string, ToolChoice> = { auto: 'auto', any: 'required', none: 'none' };
 
-// What `message_start` counts: nothing yet, the final counts come with `message_delta`.
+// Zero counts, sent by `message_start` before the final counts of `message_delta`, and for an answer whose provider
+// counted nothing.
 const NOTHING_COUNTED = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
 
 function blocksOf(content: string | WireBlock[] | undefined): WireBlock[] {
