@@ -135,6 +135,25 @@ test('a call after the server ended the session opens a new one and goes through
   assert.equal(await source.callTool('search', {}), '[{"title":"Piranesi"}] 3');
 });
 
+test('the connection of a session the server ended is closed, so its event stream does not stay open', async (context) => {
+  const { http, restart } = serverWithSessions();
+  const streams: AbortSignal[] = [];
+  const source = new McpToolSource(await listening(http, context), 'bookshop', {
+    fetch: (input, init) => {
+      if (init?.method === 'GET' && init.signal) {
+        streams.push(init.signal);
+      }
+      return fetch(input, init);
+    },
+  });
+  await source.callTool('search', {});
+  restart();
+  await source.callTool('search', {});
+  assert.equal(streams.length, 2);
+  assert.equal(streams[0].aborted, true);
+  assert.equal(streams[1].aborted, false);
+});
+
 test('calls made at once after the server ended the session share one new session', async (context) => {
   const { http, restart, sessions } = serverWithSessions();
   const source = new McpToolSource(await listening(http, context));
