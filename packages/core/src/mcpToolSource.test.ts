@@ -135,7 +135,7 @@ test('a call after the server ended the session opens a new one and goes through
   assert.equal(await source.callTool('search', {}), '[{"title":"Piranesi"}] 3');
 });
 
-test('the connection of a session the server ended is closed, so its event stream does not stay open', async (context) => {
+test('the connection of an ended session is closed, so its event stream does not stay open', async (context) => {
   const { http, restart } = serverWithSessions();
   const streams: AbortSignal[] = [];
   const source = new McpToolSource(await listening(http, context), 'bookshop', {
