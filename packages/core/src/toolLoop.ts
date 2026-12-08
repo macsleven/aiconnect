@@ -40,8 +40,12 @@ export interface ConversationOptions extends ConversationHooks {
 // The answer's text as it streams, checked with everything streamed before it in the question.
 interface StreamWatch {
   onText: (delta: string) => void;
+  // Starts the text of the model's next step, which the page shows as a paragraph of its own.
+  newStep: () => void;
   stopped: () => AnswerStop | null;
 }
+
+const ENDS_IN_SPACE = /\s$/;
 
 interface ConversationRun {
   options: ConversationOptions;
@@ -66,6 +70,14 @@ function watchStream(guard: ChatGuard, onText: ConversationHooks['onText'], cut:
         return;
       }
       onText?.(delta);
+    },
+    // The text a step writes after a tool's result is read apart from the text before it, as the page shows
+    // it. Read end to end, a step that ended on an address ran into the next one's first word, as
+    // `https://shop.example` and `Here` read as the host `shop.examplehere`, and stopped an answer it allows.
+    newStep: () => {
+      if (streamed && !ENDS_IN_SPACE.test(streamed)) {
+        streamed += '\n\n';
+      }
     },
     stopped: () => stop,
   };
@@ -93,6 +105,7 @@ async function askModel(run: ConversationRun, tools?: ToolDefinition[]): Promise
   const { options, signal, watch } = run;
   const messages = [...options.messages, ...run.added];
   let message: AssistantMessage;
+  watch?.newStep();
   try {
     ({ message } = await options.session.chat({
       messages: options.guard ? options.guard.forModel(messages) : messages,

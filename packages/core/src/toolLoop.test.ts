@@ -219,6 +219,21 @@ test('with a guard, an answer may link to an address its tool returned, and to n
   );
 });
 
+test('with a guard, a step ending on an address is read apart from the next step, as the page shows it', async () => {
+  const guard = createChatGuard({ allowedLinkHosts: ['shop.example'], allowedEmails: ['help@shop.example'] });
+  for (const ending of ['You can also browse https://shop.example', 'You can also write to help@shop.example']) {
+    const { session } = streamingSession([
+      { pieces: [ending], toolCalls: [SEARCH] }, { pieces: ['Here', ' is what I found.'] },
+    ]);
+    const shown: string[] = [];
+    const added = await runConversation({
+      session, tools, guard, onText: (delta) => shown.push(delta), messages: [{ role: 'user', content: 'calm' }],
+    });
+    assert.equal(finalAnswer(added)?.content, 'Here is what I found.');
+    assert.deepEqual(shown, [ending, 'Here', ' is what I found.']);
+  }
+});
+
 test('the visitor\'s own stop still ends the answer without a guard stop', async () => {
   const controller = new AbortController();
   const guard = createChatGuard();
