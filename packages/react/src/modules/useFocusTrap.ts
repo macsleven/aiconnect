@@ -6,12 +6,13 @@
 import { useEffect } from 'react';
 import type { RefObject } from 'react';
 
-const FOCUSABLE = 'a[href], button:not([disabled]):not([tabindex="-1"]), textarea, input:not([tabindex="-1"]), '
-  + '[tabindex]:not([tabindex="-1"])';
+// The controls Tab reaches, which useFocusReturn.ts also reads.
+export const FOCUSABLE = 'a[href], button:not([disabled]):not([tabindex="-1"]), textarea, '
+  + 'input:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
-// The element with focus, read from the layer's own root so it works inside a shadow root too.
-function activeElement(layer: HTMLElement): Element | null {
-  return (layer.getRootNode() as Document | ShadowRoot).activeElement;
+// The element with focus, read from the node's own root so it works inside a shadow root too.
+export function activeElement(node: Node): Element | null {
+  return (node.getRootNode() as Document | ShadowRoot).activeElement;
 }
 
 export function useFocusTrap(layerRef: RefObject<HTMLElement | null>, enabled: boolean) {
