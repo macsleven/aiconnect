@@ -16,7 +16,7 @@ test('bold, italic, code and links become runs, the rest stays text', () => {
     { kind: 'text', text: ' read: ' },
     { kind: 'code', text: 'search_books' },
     { kind: 'text', text: ' ' },
-    { kind: 'link', text: 'more', href: 'https://example.com/p' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'more' }], href: 'https://example.com/p' },
     { kind: 'text', text: '.' },
   ]);
 });
@@ -24,12 +24,16 @@ test('bold, italic, code and links become runs, the rest stays text', () => {
 test('a bare address becomes a link labelled with its host and path, without the closing punctuation', () => {
   assert.deepEqual(inlineRuns('Start here: https://www.llb-auction.com/valuation.'), [
     { kind: 'text', text: 'Start here: ' },
-    { kind: 'link', text: 'llb-auction.com/valuation', href: 'https://www.llb-auction.com/valuation' },
+    {
+      kind: 'link',
+      runs: [{ kind: 'text', text: 'llb-auction.com/valuation' }],
+      href: 'https://www.llb-auction.com/valuation',
+    },
     { kind: 'text', text: '.' },
   ]);
   assert.deepEqual(inlineRuns('(www.example.com/menu/)'), [
     { kind: 'text', text: '(' },
-    { kind: 'link', text: 'example.com/menu', href: 'https://www.example.com/menu/' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'example.com/menu' }], href: 'https://www.example.com/menu/' },
     { kind: 'text', text: ')' },
   ]);
 });
@@ -37,22 +41,22 @@ test('a bare address becomes a link labelled with its host and path, without the
 test('a title after a link is not part of its address, so a pair of parentheses stays whole', () => {
   const href = 'https://en.wikipedia.org/wiki/Mercury_(planet)';
   assert.deepEqual(inlineRuns(`[Mercury](${href} "planet")`), [
-    { kind: 'link', text: 'Mercury', href },
+    { kind: 'link', runs: [{ kind: 'text', text: 'Mercury' }], href },
   ]);
   assert.deepEqual(inlineRuns(`[Mercury](${href} 'planet')`), [
-    { kind: 'link', text: 'Mercury', href },
+    { kind: 'link', runs: [{ kind: 'text', text: 'Mercury' }], href },
   ]);
   assert.deepEqual(inlineRuns('[menu](https://cafe.example/menu "today")'), [
-    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'menu' }], href: 'https://cafe.example/menu' },
   ]);
   assert.deepEqual(inlineRuns('[menu](<https://cafe.example/menu>)'), [
-    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'menu' }], href: 'https://cafe.example/menu' },
   ]);
   assert.deepEqual(inlineRuns('[book]( /books/piranesi )'), [
-    { kind: 'link', text: 'book', href: '/books/piranesi' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'book' }], href: '/books/piranesi' },
   ]);
   assert.deepEqual(inlineRuns(`[Mercury](<${href}> (planet))`), [
-    { kind: 'link', text: 'Mercury', href },
+    { kind: 'link', runs: [{ kind: 'text', text: 'Mercury' }], href },
   ]);
   assert.deepEqual(inlineRuns('![menu](https://cafe.example/menu.png "today") ok'), [
     { kind: 'text', text: 'menu' },
@@ -99,9 +103,9 @@ test('an address keeps the parentheses it holds in pairs, and an unpaired one cl
   const href = 'https://en.wikipedia.org/wiki/Mercury_(planet)';
   assert.deepEqual(inlineRuns(`Read [Mercury](${href}) or (${href}).`), [
     { kind: 'text', text: 'Read ' },
-    { kind: 'link', text: 'Mercury', href },
+    { kind: 'link', runs: [{ kind: 'text', text: 'Mercury' }], href },
     { kind: 'text', text: ' or (' },
-    { kind: 'link', text: 'en.wikipedia.org/wiki/Mercury_(planet)', href },
+    { kind: 'link', runs: [{ kind: 'text', text: 'en.wikipedia.org/wiki/Mercury_(planet)' }], href },
     { kind: 'text', text: ').' },
   ]);
   assert.deepEqual(inlineRuns('![Mercury](https://img.example/Mercury_(planet).png) seen'), [
@@ -114,14 +118,53 @@ test('a long address is cut in its label and kept whole in its link', () => {
   const href = 'https://example.com/sales/2026/modern-and-contemporary-art/lot-118?ref=chat';
   const [run] = inlineRuns(href);
   assert.equal(run.kind === 'link' && run.href, href);
-  assert.equal(run.kind === 'link' && run.text, 'example.com/sales/2026/modern-and-conte…');
+  assert.deepEqual(run.kind === 'link' && run.runs, [
+    { kind: 'text', text: 'example.com/sales/2026/modern-and-conte…' },
+  ]);
 });
 
 test('a link inside bold or italic text stays a link', () => {
   assert.deepEqual(inlineRuns('**[Free valuation](https://example.com/valuation)** or *https://example.com/sell*'), [
-    { kind: 'strong', runs: [{ kind: 'link', text: 'Free valuation', href: 'https://example.com/valuation' }] },
+    {
+      kind: 'strong',
+      runs: [{ kind: 'link', runs: [{ kind: 'text', text: 'Free valuation' }], href: 'https://example.com/valuation' }],
+    },
     { kind: 'text', text: ' or ' },
-    { kind: 'em', runs: [{ kind: 'link', text: 'example.com/sell', href: 'https://example.com/sell' }] },
+    {
+      kind: 'em',
+      runs: [{ kind: 'link', runs: [{ kind: 'text', text: 'example.com/sell' }], href: 'https://example.com/sell' }],
+    },
+  ]);
+});
+
+test('a link\'s words keep their bold, italic and code, and hold no link of their own', () => {
+  const href = 'https://example.com/piranesi';
+  const answer = `Read [**Piranesi**](${href}), [*the* \x60npm\x60 page](${href}) or [${href}](${href}).`;
+  assert.deepEqual(inlineRuns(answer), [
+    { kind: 'text', text: 'Read ' },
+    { kind: 'link', runs: [{ kind: 'strong', runs: [{ kind: 'text', text: 'Piranesi' }] }], href },
+    { kind: 'text', text: ', ' },
+    {
+      kind: 'link',
+      runs: [
+        { kind: 'em', runs: [{ kind: 'text', text: 'the' }] },
+        { kind: 'text', text: ' ' },
+        { kind: 'code', text: 'npm' },
+        { kind: 'text', text: ' page' },
+      ],
+      href,
+    },
+    { kind: 'text', text: ' or ' },
+    { kind: 'link', runs: [{ kind: 'text', text: href }], href },
+    { kind: 'text', text: '.' },
+  ]);
+});
+
+test('a link the guards do not allow keeps the bold of its words', () => {
+  const [paragraph] = keepAllowedLinks(answerBlocks('See [**the offer**](https://attacker.example/a)'), () => false);
+  assert.deepEqual(paragraph.kind === 'paragraph' && paragraph.runs, [
+    { kind: 'text', text: 'See ' },
+    { kind: 'strong', runs: [{ kind: 'text', text: 'the offer' }] },
   ]);
 });
 
@@ -132,7 +175,9 @@ test('a mark the stream has not closed yet stays plain text', () => {
 test('a link to a script or another scheme is kept as its text', () => {
   assert.deepEqual(inlineRuns('[open](javascript:void)'), [{ kind: 'text', text: '[open](javascript:void)' }]);
   assert.deepEqual(inlineRuns('[home](//evil.example)'), [{ kind: 'text', text: '[home](//evil.example)' }]);
-  assert.deepEqual(inlineRuns('[book](/books/piranesi)'), [{ kind: 'link', text: 'book', href: '/books/piranesi' }]);
+  assert.deepEqual(inlineRuns('[book](/books/piranesi)'), [
+    { kind: 'link', runs: [{ kind: 'text', text: 'book' }], href: '/books/piranesi' },
+  ]);
 });
 
 test('an address that leaves the site once the browser resolves it is kept as its text', () => {
@@ -243,7 +288,7 @@ test('a link the guards do not allow stays as its words, in paragraphs and in li
   const [paragraph, list] = keepAllowedLinks(blocks, allowed);
   assert.deepEqual(paragraph.kind === 'paragraph' && paragraph.runs, [
     { kind: 'text', text: 'See ' },
-    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'menu' }], href: 'https://cafe.example/menu' },
     { kind: 'text', text: ' or ' },
     { kind: 'text', text: 'verify' },
   ]);
@@ -257,7 +302,7 @@ test('a bare address the guards do not allow stays as its words, inside bold tex
     { kind: 'text', text: 'Go to ' },
     { kind: 'strong', runs: [{ kind: 'text', text: 'attacker.example/x' }] },
     { kind: 'text', text: ' or ' },
-    { kind: 'link', text: 'cafe.example/menu', href: 'https://cafe.example/menu' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'cafe.example/menu' }], href: 'https://cafe.example/menu' },
   ]);
 });
 
@@ -311,7 +356,8 @@ test('a fence under a list item loses its indentation, and the numbered steps af
 });
 
 // The single alternation the module read a line with before it read each mark where it starts, kept as the
-// reference the scan must match. Its destination read on past `](`.
+// reference the scan must match. Its destination read on past `](`. A link's words are read as the module reads
+// them, since the alternation kept them as one string.
 const OLD_DESTINATION = String.raw`(?:[^()\s>]|\([^()\s>]*\)|\()+`;
 const OLD_TAIL = (destination: string) => String.raw`\(\s*${destination}(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
 const OLD_ADDRESS = String.raw`(?:[^\s()\]>"'\x60*]*(?:\([^\s()\]>"'\x60*]*\)|[^\s)\]>"'\x60*.,;:!?]))+`;
@@ -336,7 +382,7 @@ function oldRun(match: RegExpExecArray): InlineRun {
   if (linkText !== undefined) {
     const href = angledHref ?? bareHref;
     const opens = /^(https?:\/\/|mailto:)/i.test(href) || onSite(href);
-    return opens ? { kind: 'link', text: linkText, href } : { kind: 'text', text: whole };
+    return opens ? { kind: 'link', runs: inlineRuns(linkText, true), href } : { kind: 'text', text: whole };
   }
   return inlineRuns(address)[0];
 }
