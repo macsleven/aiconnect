@@ -4,7 +4,8 @@
 // on this device when it is missing (and, in Safari, how to allow a wallet already added on every website),
 // and lets the visitor try again after a refusal. The wallet's accounts stay in the wallet,
 // which the site cannot read. A visitor without the wallet can sign in to a web account on the page instead
-// (WebAccountStep.tsx), whose credential the site keeps.
+// (WebAccountStep.tsx), whose credential the site keeps. As a modal window, it keeps the Tab key inside the card
+// while it is open and gives the focus back to the control that held it once it closes, as the lightbox does.
 
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -13,6 +14,7 @@ import { useAiConnect } from './AiConnectProvider.tsx';
 import { ConnectRing } from './ConnectRing.tsx';
 import { refusalStep, walletWords } from './messages.ts';
 import { ProviderMarks } from './ProviderMarks.tsx';
+import { useFocusTrap } from './modules/useFocusTrap.ts';
 import { linkTarget, namedWalletHost, walletStep } from './walletStep.ts';
 import { WebAccountConnected, WebSignIns, WebSigningIn } from './WebAccountStep.tsx';
 
@@ -111,6 +113,15 @@ export function ConnectModal() {
   const [about, setAbout] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   useEscapeToClose(closePicker);
+  useFocusTrap(cardRef, true);
+  // The control that held the focus when the window opened, read from the card's own root so it works inside a
+  // shadow root too, gets it back once the window closes: by Escape, its close button, the backdrop, or a
+  // connection that ends it.
+  useEffect(() => {
+    const root = cardRef.current?.getRootNode() as Document | ShadowRoot | undefined;
+    const opener = root?.activeElement instanceof HTMLElement ? root.activeElement : null;
+    return () => opener?.focus();
+  }, []);
   useEffect(() => cardRef.current?.focus(), [about]);
   return (
     <div className="aic-backdrop" dir={messages.dir} onClick={closePicker}>
