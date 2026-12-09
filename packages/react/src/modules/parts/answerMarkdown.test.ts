@@ -95,7 +95,7 @@ test('lines group into paragraphs, headings and lists', () => {
   ]);
 });
 
-test('a line of three dashes, asterisks or underscores or more is a divider, not text or a bullet', () => {
+test('a line of three dashes, asterisks or underscores or more is a divider', () => {
   const text = (divider: string) => `Shipping takes 3 days.\n\n${divider}\n\nReturns are free.`;
   for (const divider of ['---', '***', '___', '* * *', '- - -', '_ _ _', '-----', '   ---', '---  ']) {
     assert.deepEqual(answerBlocks(text(divider)), [
@@ -107,12 +107,31 @@ test('a line of three dashes, asterisks or underscores or more is a divider, not
 });
 
 test('a divider ends the paragraph or the list above it, and the list after it starts anew', () => {
-  assert.deepEqual(answerBlocks('Shipping takes 3 days.\n---\nReturns are free.').map((block) => block.kind), [
-    'paragraph', 'rule', 'paragraph',
-  ]);
+  for (const divider of ['***', '___', '- - -', '* * *']) {
+    assert.deepEqual(answerBlocks(`Shipping takes 3 days.\n${divider}\nReturns are free.`).map((block) => block.kind), [
+      'paragraph', 'rule', 'paragraph',
+    ], divider);
+  }
+  assert.deepEqual(answerBlocks('- Piranesi\n---').map((block) => block.kind), ['list', 'rule']);
   assert.deepEqual(answerBlocks('- Piranesi\n- Gilead\n\n* * *\n\n- Dune').map((block) => block.kind), [
     'list', 'rule', 'list',
   ]);
+});
+
+test('a line of = or - right under a paragraph makes the paragraph a heading, as CommonMark reads it', () => {
+  const heading = { kind: 'heading', runs: [{ kind: 'text', text: 'Shipping' }] };
+  const after = { kind: 'paragraph', runs: [{ kind: 'text', text: 'Orders ship in 3 days.' }] };
+  for (const underline of ['---', '===', '-', '=', '-----  ', '   ===']) {
+    assert.deepEqual(answerBlocks(`Shipping\n${underline}\nOrders ship in 3 days.`), [heading, after], underline);
+  }
+  assert.deepEqual(answerBlocks('Two calm\nbooks\n==='), [{ kind: 'heading', runs: [
+    { kind: 'text', text: 'Two calm' },
+    { kind: 'text', text: '\n' },
+    { kind: 'text', text: 'books' },
+  ] }]);
+  assert.deepEqual(answerBlocks('===').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('Shipping\n\n===').map((block) => block.kind), ['paragraph', 'paragraph']);
+  assert.deepEqual(answerBlocks('Shipping\n= = =').map((block) => block.kind), ['paragraph']);
 });
 
 test('what is not a divider stays as it was: two marks, mixed marks, words after the marks, a bold line', () => {
@@ -135,6 +154,7 @@ test('while streaming, one or two marks that may begin a divider wait for the ne
   for (const partial of ['-', '--', '*', '* *', '_']) {
     assert.deepEqual(answerBlocks(`Shipping takes 3 days.\n\n${partial}`, true), [intro], partial);
   }
+  assert.deepEqual(answerBlocks('Shipping takes 3 days.\n--', true), [intro]);
   assert.deepEqual(answerBlocks('Shipping takes 3 days.\n\n---', true), [intro, { kind: 'rule' }]);
   assert.deepEqual(answerBlocks('Shipping takes 3 days.\n\n--', false).map((block) => block.kind), [
     'paragraph', 'paragraph',
