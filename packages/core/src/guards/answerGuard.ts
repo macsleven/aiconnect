@@ -102,17 +102,14 @@ function emails(text: string): Found[] {
   }));
 }
 
-const withoutFinalSlash = (href: string) => href.replace(/\/+$/, '');
-
-// An address as the browser resolves it on a click, so two ways of writing one page compare alike: its host in
-// lower case and without its default port, the letters of other scripts in its path escaped, and the hex of each
-// escape in upper case, which RFC 3986 reads alike. A model often writes `https://fr.wikipedia.org/wiki/Café` for
-// the `https://fr.wikipedia.org/wiki/Caf%C3%A9` a tool gave, and read as written, the two differed and the answer
-// stopped. A final slash is left out, and an address the parser refuses stays as written.
-function resolvedAddress(address: string): string {
-  const href = parsedUrl(address)?.href ?? address;
-  return withoutFinalSlash(href.replace(/%[\da-f]{2}/gi, (escape) => escape.toUpperCase()));
-}
+// An address as the browser resolves it before it sends the request, so two ways of writing one page compare
+// alike: its host in lower case, in its ASCII form and without its default port, and the letters of other scripts
+// in its path and query escaped. A model often writes `https://fr.wikipedia.org/wiki/Café` for the
+// `https://fr.wikipedia.org/wiki/Caf%C3%A9` a tool gave, and read as written, the two differed and the answer
+// stopped. The hex of an escape keeps its case, as the browser sends it: folded, `%c3` and `%C3` would pass alike
+// and let the model carry a bit of the conversation in the case of each hex letter. One final slash is left out,
+// since a site serves the same page with it or without it, and only one, so a count of slashes carries nothing.
+const resolved = (url: URL) => url.href.replace(/\/$/, '');
 
 const WHOLE_ADDRESS = /^https?:\/\/\S+$/;
 
@@ -153,8 +150,9 @@ function toolFields(results: readonly string[] = []): ToolFields {
   fieldsRead.set(results, read);
   for (; read.results < results.length; read.results += 1) {
     for (const field of fieldsOf(results[read.results])) {
-      if (WHOLE_ADDRESS.test(field)) {
-        read.addresses.add(resolvedAddress(field));
+      const url = WHOLE_ADDRESS.test(field) ? parsedUrl(field) : null;
+      if (url) {
+        read.addresses.add(resolved(url));
       } else if (WHOLE_EMAIL.test(field)) {
         read.emails.add(field.toLowerCase());
       }
@@ -233,7 +231,7 @@ export function linkAllowed(href: string, context: AnswerContext): boolean {
   if (url?.protocol !== 'https:' && url?.protocol !== 'http:') {
     return false;
   }
-  return hostAllowed(url.hostname, context) || toolFields(context.toolResults).addresses.has(resolvedAddress(href));
+  return hostAllowed(url.hostname, context) || toolFields(context.toolResults).addresses.has(resolved(url));
 }
 
 function patternStop(text: string, policy: GuardPolicy): AnswerVerdict {
