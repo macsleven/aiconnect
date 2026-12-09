@@ -58,6 +58,22 @@ function serverWithAccountTool() {
   });
 }
 
+// A server of the 2026-07-28 revision that lets a client keep its tool list for a minute in a private entry, and
+// lists the account tool to a signed in visitor only.
+function cachingServerWithAccountTool() {
+  const handler = createMcpHandler(({ requestInfo }) => {
+    const server = new ModernMcpServer({ name: 'bookshop', version: '1.0.0' }, {
+      cacheHints: { 'tools/list': { ttlMs: 60_000, cacheScope: 'private' } },
+    });
+    server.registerTool('search', { description: 'Search the catalog' }, async () => ({ content: [] }));
+    if (requestInfo?.headers.get('authorization') === 'Bearer session-token') {
+      server.registerTool('list_my_orders', { description: 'The visitor\'s orders' }, async () => ({ content: [] }));
+    }
+    return server;
+  });
+  return createServer(toNodeHandler(handler));
+}
+
 // A server that keeps a session per client, and forgets them all when it restarts, as a redeployed server does.
 // A request with a session it does not hold gets 404, as the Streamable HTTP transport says.
 function serverWithSessions() {
@@ -151,26 +167,75 @@ function answeringSession(): ProviderSession & { offered: string[][] } {
   };
 }
 
-test('a question after the visitor signs in is offered the tools of their account', async (context) => {
-  let signedIn = false;
-  let lists = 0;
-  const source = new McpToolSource(await listening(serverWithAccountTool(), context), 'bookshop', {
+test('a server with no cache lifetime is asked at each question, so a visitor who signs in gets their tools',
+  async (context) => {
+    let signedIn = false;
+    let lists = 0;
+    const source = new McpToolSource(await listening(serverWithAccountTool(), context), 'bookshop', {
+      fetch: (input, init) => {
+        lists += String(init?.body).includes('"tools/list"') ? 1 : 0;
+        const headers = new Headers(init?.headers);
+        if (signedIn) {
+          headers.set('authorization', 'Bearer session-token');
+        }
+        return fetch(input, { ...init, headers });
+      },
+    });
+    const session = answeringSession();
+    const ask = () => runConversation({ session, tools: source, messages: [{ role: 'user', content: 'my orders' }] });
+    await ask();
+    signedIn = true;
+    await ask();
+    assert.deepEqual(session.offered, [['search'], ['search', 'list_my_orders']]);
+    assert.equal(lists, 2);
+  });
+
+// A source on the server that keeps its list for a minute, whose fetch signs the visitor in while `signedIn` holds
+// and counts the requests for the list.
+async function cachingSource(context: { after: (fn: () => void) => void }) {
+  const visitor = { signedIn: false, lists: 0 };
+  const source = new McpToolSource(await listening(cachingServerWithAccountTool(), context), 'bookshop', {
     fetch: (input, init) => {
-      lists += String(init?.body).includes('"tools/list"') ? 1 : 0;
+      visitor.lists += String(init?.body).includes('"tools/list"') ? 1 : 0;
       const headers = new Headers(init?.headers);
-      if (signedIn) {
+      if (visitor.signedIn) {
         headers.set('authorization', 'Bearer session-token');
       }
       return fetch(input, { ...init, headers });
     },
   });
-  const session = answeringSession();
-  const ask = () => runConversation({ session, tools: source, messages: [{ role: 'user', content: 'my orders' }] });
-  await ask();
-  signedIn = true;
-  await ask();
-  assert.deepEqual(session.offered, [['search'], ['search', 'list_my_orders']]);
-  assert.equal(lists, 2);
+  const names = async () => (await source.listTools()).map((tool) => tool.name);
+  return { source, visitor, names };
+}
+
+test('a tool list the server lets the client keep is read once while the login stays the same', async (context) => {
+  const { visitor, names } = await cachingSource(context);
+  assert.deepEqual(await names(), ['search']);
+  assert.deepEqual(await names(), ['search']);
+  assert.equal(visitor.lists, 1);
+});
+
+test('a kept tool list is read again after the visitor signs in, and again after they sign out', async (context) => {
+  const { source, visitor, names } = await cachingSource(context);
+  assert.deepEqual(await names(), ['search']);
+  visitor.signedIn = true;
+  source.authorizationChanged();
+  assert.deepEqual(await names(), ['search', 'list_my_orders']);
+  assert.deepEqual(await names(), ['search', 'list_my_orders']);
+  assert.equal(visitor.lists, 2);
+  visitor.signedIn = false;
+  source.authorizationChanged();
+  assert.deepEqual(await names(), ['search']);
+  assert.equal(visitor.lists, 3);
+});
+
+test('a reading that fails after the visitor signs in leaves the refresh to the next one', async (context) => {
+  const { source, visitor, names } = await cachingSource(context);
+  await names();
+  visitor.signedIn = true;
+  source.authorizationChanged();
+  await assert.rejects(source.listTools({ signal: AbortSignal.abort() }));
+  assert.deepEqual(await names(), ['search', 'list_my_orders']);
 });
 
 test('a call after the server ended the session opens a new one and goes through', async (context) => {
@@ -242,4 +307,35 @@ test('a call whose signal aborts rejects at once', { timeout: 10_000 }, async (c
   const call = source.callTool('search', {}, { signal: controller.signal });
   setTimeout(() => controller.abort(), 50);
   await assert.rejects(call, /aborted/);
+});
+
+// A server that answers its handshake and leaves its first tool list unanswered, as a server still loading its
+// catalog does. It calls `hung` once that list request has arrived.
+function serverWithHangingCatalog(hung: () => void) {
+  let listed = 0;
+  return createServer(async (request, response) => {
+    const body = await new Response(request as unknown as ReadableStream).text();
+    if (body.includes('"tools/list"') && (listed += 1) === 1) {
+      hung();
+      return;
+    }
+    const server = new McpServer({ name: 'bookshop', version: '1.0.0' });
+    server.registerTool('search', { description: 'Search the catalog' }, async () => ({ content: [] }));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    await server.connect(transport);
+    await transport.handleRequest(request, response, body ? JSON.parse(body) : undefined);
+  });
+}
+
+// Without the signal, the reading would wait for the client's timeout of 60 seconds, past this test's own.
+test('a reading of the catalog whose signal aborts rejects at once, and the next one reads it', {
+  timeout: 10_000,
+}, async (context) => {
+  // The stop comes once the server holds the request. A stop timed by the clock could come during the handshake on
+  // a slow machine, so the list request would never leave and the next reading would be the one the server holds.
+  const controller = new AbortController();
+  const source = new McpToolSource(await listening(serverWithHangingCatalog(() => controller.abort()), context));
+  const reading = source.listTools({ signal: controller.signal });
+  await assert.rejects(reading, /aborted/);
+  assert.deepEqual((await source.listTools()).map((tool) => tool.name), ['search']);
 });

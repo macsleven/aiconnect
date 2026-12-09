@@ -1,7 +1,8 @@
 // A visitor without AI Wallet signs in on the page: OpenRouter, offered to every site, and the TensorPass plan,
 // offered with a site key. OpenRouter and TensorPass's gateway are played by the test: each sign in page sends
 // the popup straight back to the site with a code, the code becomes a credential, and the chat streams a tool
-// call and then an answer built from the demo's catalog.
+// call and then an answer built from the demo's catalog. Once a sign in closes the connect window, the focus goes
+// to the control that took the connect button's place.
 
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
@@ -186,4 +187,17 @@ test('a popup a provider page cut from its opener still hands the sign in back a
   const { popup } = await signIn(page, 'OpenRouter', ['OpenRouter']);
   await popup.waitForEvent('close');
   await expect(page.getByText('Connected with OpenRouter (openrouter/auto)')).toBeVisible();
+});
+
+// The connection removes the connect button that opened the window, and the demo puts its connection line in
+// that place, so the focus goes to the line's Sign out button.
+test('once a sign in connects the site, the focus goes to the control that took the connect button\'s place', async ({
+  page, context,
+}) => {
+  await playOpenRouter(context, { signIns: [], chats: [] });
+  await page.goto('/');
+  const { dialog, popup } = await signIn(page, 'OpenRouter', ['OpenRouter']);
+  await popup.waitForEvent('close');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeFocused();
 });
