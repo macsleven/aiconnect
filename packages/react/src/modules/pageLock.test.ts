@@ -73,6 +73,43 @@ test('two modules that cover the screen release in turn to the site\'s own value
   assert.deepEqual(style, { overflow: 'auto', overscrollBehavior: '' });
 });
 
+test('two modules that cover the screen give back the site\'s own values in either order', () => {
+  const style = { overflow: 'auto', overscrollBehavior: 'contain' };
+  const first = lockPageScroll(style, view(0, 0));
+  const second = lockPageScroll(style, view(0, 0));
+  first();
+  assert.deepEqual(style, { overflow: 'hidden', overscrollBehavior: 'none' });
+  second();
+  assert.deepEqual(style, { overflow: 'auto', overscrollBehavior: 'contain' });
+});
+
+test('a module that covers the screen after the others closed saves the site\'s values again', () => {
+  const style = { overflow: '', overscrollBehavior: '' };
+  const first = lockPageScroll(style, view(0, 0));
+  const second = lockPageScroll(style, view(0, 0));
+  first();
+  second();
+  style.overflow = 'clip';
+  const third = lockPageScroll(style, view(0, 0));
+  third();
+  assert.deepEqual(style, { overflow: 'clip', overscrollBehavior: '' });
+});
+
+test('a release called again gives back nothing the other module still holds', () => {
+  const style = { overflow: 'auto', overscrollBehavior: '' };
+  const page = view(0, 80);
+  const first = lockPageScroll(style, page);
+  const second = lockPageScroll(style, page);
+  first();
+  first();
+  assert.deepEqual(style, { overflow: 'hidden', overscrollBehavior: 'none' });
+  page.scrollBy(40);
+  assert.equal(page.scrollY, 80);
+  second();
+  assert.deepEqual(style, { overflow: 'auto', overscrollBehavior: '' });
+  assert.equal(page.listeners.size, 0);
+});
+
 test('the layer follows the visual viewport and lets go of it on release', () => {
   const properties = new Map<string, string>();
   const style = {

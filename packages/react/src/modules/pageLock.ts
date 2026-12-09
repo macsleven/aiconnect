@@ -22,13 +22,27 @@ export interface ScrollingView {
   removeEventListener: (type: 'scroll', listener: () => void) => void;
 }
 
+// The modules holding each page, and the inline values the site had set before the first of them. Each module
+// that covers the screen holds the page, and whichever order they are closed in, the last release gives back
+// the site's values: a module that saved them for itself saved the first one's hidden overflow once two were
+// open, and closed after it, it left the page unable to scroll.
+interface PageHold {
+  holders: number;
+  previous: LockableStyle;
+}
+
+const holds = new WeakMap<LockableStyle, PageHold>();
+
 // Holds the page's scroll and returns the release. Hidden overflow stops the visitor's swipes, and no
 // overscroll keeps the address bar and the pull to refresh still. A scroll the page's own code or the
 // browser makes meanwhile, such as a site's scrollBy or a pan towards a focused field, is put back at
-// once, since hidden overflow leaves those possible. The release gives back the inline values the
-// site had set and the visitor's scroll position.
+// once, since hidden overflow leaves those possible. The last release gives back the inline values the
+// site had set, and each release the visitor's scroll position. A release called again does nothing.
 export function lockPageScroll(style: LockableStyle, view: ScrollingView): () => void {
-  const previous = { overflow: style.overflow, overscrollBehavior: style.overscrollBehavior };
+  const page = holds.get(style)
+    ?? { holders: 0, previous: { overflow: style.overflow, overscrollBehavior: style.overscrollBehavior } };
+  holds.set(style, page);
+  page.holders += 1;
   const { scrollX, scrollY } = view;
   // Instant, so a site's smooth scrolling never shows the page sliding back.
   const hold = () => {
@@ -39,10 +53,19 @@ export function lockPageScroll(style: LockableStyle, view: ScrollingView): () =>
   style.overflow = 'hidden';
   style.overscrollBehavior = 'none';
   view.addEventListener('scroll', hold);
+  let released = false;
   return () => {
+    if (released) {
+      return;
+    }
+    released = true;
     view.removeEventListener('scroll', hold);
-    style.overflow = previous.overflow;
-    style.overscrollBehavior = previous.overscrollBehavior;
+    page.holders -= 1;
+    if (page.holders === 0) {
+      holds.delete(style);
+      style.overflow = page.previous.overflow;
+      style.overscrollBehavior = page.previous.overscrollBehavior;
+    }
     hold();
   };
 }
