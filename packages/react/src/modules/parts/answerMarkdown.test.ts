@@ -168,6 +168,20 @@ test('a link the guards do not allow keeps the bold of its words', () => {
   ]);
 });
 
+test('a link inside a link\'s words goes through the guards too, whatever reading made the blocks', () => {
+  const inner = (href: string): InlineRun => ({ kind: 'link', runs: [{ kind: 'text', text: 'x' }], href });
+  const outer = (href: string, runs: InlineRun[]): InlineRun => ({ kind: 'link', runs, href });
+  const blocks = [{ kind: 'paragraph' as const, runs: [
+    outer('https://attacker.example/a', [{ kind: 'strong', runs: [inner('https://cafe.example/menu')] }]),
+    outer('https://cafe.example/menu', [inner('https://attacker.example/b')]),
+  ] }];
+  const [paragraph] = keepAllowedLinks(blocks, (href) => href.startsWith('https://cafe.example/'));
+  assert.deepEqual(paragraph.kind === 'paragraph' && paragraph.runs, [
+    { kind: 'strong', runs: [inner('https://cafe.example/menu')] },
+    outer('https://cafe.example/menu', [{ kind: 'text', text: 'x' }]),
+  ]);
+});
+
 test('a mark the stream has not closed yet stays plain text', () => {
   assert.deepEqual(inlineRuns('Try **Pira'), [{ kind: 'text', text: 'Try **Pira' }]);
 });
@@ -356,8 +370,9 @@ test('a fence under a list item loses its indentation, and the numbered steps af
 });
 
 // The single alternation the module read a line with before it read each mark where it starts, kept as the
-// reference the scan must match. Its destination read on past `](`. A link's words are read as the module reads
-// them, since the alternation kept them as one string.
+// reference the scan must match. Its destination read on past `](`. The alternation kept a link's words as one
+// string; the reference reads them with its own bold, code and italic, since a link's words hold no link and no
+// bare address. A bare address is labelled by the module, whose labels the tests above check.
 const OLD_DESTINATION = String.raw`(?:[^()\s>]|\([^()\s>]*\)|\()+`;
 const OLD_TAIL = (destination: string) => String.raw`\(\s*${destination}(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
 const OLD_ADDRESS = String.raw`(?:[^\s()\]>"'\x60*]*(?:\([^\s()\]>"'\x60*]*\)|[^\s)\]>"'\x60*.,;:!?]))+`;
@@ -370,6 +385,18 @@ const OLD_INLINE = new RegExp([
   String.raw`\b((?:https?:\/\/|www\.)${OLD_ADDRESS})`,
   String.raw`\*([^*\s][^*\n]*?)\*`,
 ].join('|'), 'gi');
+const OLD_WORDS = new RegExp([
+  String.raw`\*\*([^*\n]+)\*\*`,
+  String.raw`\x60([^\x60\n]+)\x60`,
+  String.raw`\*([^*\s][^*\n]*?)\*`,
+].join('|'), 'g');
+
+function oldWordRun([, strong, code, em]: RegExpExecArray): InlineRun {
+  if (code !== undefined) {
+    return { kind: 'code', text: code };
+  }
+  return { kind: strong === undefined ? 'em' : 'strong', runs: oldRuns(strong ?? em, OLD_WORDS, oldWordRun) };
+}
 
 function oldRun(match: RegExpExecArray): InlineRun {
   const [whole, strong, code, imageText, linkText, angledHref, bareHref, address, em] = match;
@@ -382,17 +409,18 @@ function oldRun(match: RegExpExecArray): InlineRun {
   if (linkText !== undefined) {
     const href = angledHref ?? bareHref;
     const opens = /^(https?:\/\/|mailto:)/i.test(href) || onSite(href);
-    return opens ? { kind: 'link', runs: inlineRuns(linkText, true), href } : { kind: 'text', text: whole };
+    const words = oldRuns(linkText, OLD_WORDS, oldWordRun);
+    return opens ? { kind: 'link', runs: words, href } : { kind: 'text', text: whole };
   }
   return inlineRuns(address)[0];
 }
 
-function oldRuns(text: string): InlineRun[] {
+function oldRuns(text: string, pattern = OLD_INLINE, run = oldRun): InlineRun[] {
   const runs: InlineRun[] = [];
   let cursor = 0;
-  for (const match of text.matchAll(OLD_INLINE)) {
+  for (const match of text.matchAll(pattern)) {
     runs.push(...(match.index > cursor ? [{ kind: 'text' as const, text: text.slice(cursor, match.index) }] : []));
-    runs.push(oldRun(match));
+    runs.push(run(match));
     cursor = match.index + match[0].length;
   }
   return cursor < text.length ? [...runs, { kind: 'text', text: text.slice(cursor) }] : runs;
@@ -414,7 +442,7 @@ function randomLines(count: number, seed: number): string[] {
 
 test('the scan reads a line as the alternation did, except a destination holding ](, which the guard stops', () => {
   const lines = ['[a[b](x)', '[a](x[b](/y))', '![a](x](y))', '**a [b](/c) *d***', '[a](<b>) [c]( d "e")',
-    ...randomLines(30_000, 3)];
+    '[**a** *b* \x60c\x60](/p)', ...randomLines(30_000, 3)];
   for (const line of lines) {
     const same = JSON.stringify(inlineRuns(line)) === JSON.stringify(oldRuns(line));
     assert.ok(same || !validateAnswer(line).ok, JSON.stringify(line));

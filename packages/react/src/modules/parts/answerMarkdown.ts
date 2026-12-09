@@ -6,8 +6,9 @@
 // both. A mark the stream has not closed yet stays plain text until its closing half arrives, while a code
 // block shows the lines received so far as soon as its fence opens. An image is never drawn, since it would
 // load by itself: its description stays as text. A bare web address becomes a link labelled with its
-// host and path, and a link inside bold or italic text stays a link. A link's words take bold, italic
-// and code too, but no link of their own. A link the conversation's guards do not allow stays as its words.
+// host and path, and a link inside bold or italic text stays a link. A link's words show their bold, italic
+// and code, and a link or an address inside them stays text. A link the conversation's guards do not allow
+// stays as its words.
 
 import { leadsToSitePage } from '@tensorpass/aiconnect';
 
@@ -105,9 +106,11 @@ function addressRun(address: string): InlineRun {
 
 // A line as it is read: the end of the label read last, and the tail of a link or an image read at each `]`.
 // Every `[` before one `]` has its label end there and shares its tail, so the line reads each once. Read from
-// each `[`, a run of `[` read to the same `]` from each, 121 ms for a line of 16,000.
+// each `[`, a run of `[` read to the same `]` from each, 121 ms for a line of 16,000. `inLink` marks a link's
+// words, where a link or a bare address stays as written, since a link holds no link.
 interface LineReading {
   text: string;
+  inLink: boolean;
   labelEnd: number;
   linkTails: Map<number, RegExpExecArray | null>;
   imageTails: Map<number, RegExpExecArray | null>;
@@ -151,7 +154,7 @@ function linkAt(reading: LineReading, at: number): Mark | null {
   const href = tail.groups?.angled ?? tail.groups?.bare ?? '';
   const text = reading.text.slice(at + 1, close);
   const run: InlineRun = opensSafely(href)
-    ? { kind: 'link', runs: inlineRuns(text, true), href }
+    ? { kind: 'link', runs: readRuns(text, true), href }
     : { kind: 'text', text: reading.text.slice(at, end) };
   return { end, run };
 }
@@ -166,22 +169,23 @@ function imageAt(reading: LineReading, at: number): Mark | null {
   return tail ? { end: close + tail[0].length, run: { kind: 'text', text: reading.text.slice(at + 2, close) } } : null;
 }
 
-function delimitedAt(text: string, at: number, inLink: boolean): Mark | null {
+// Bold, code or italic from the `*` or backtick at `at`. Bold and italic words are read with the line's
+// `inLink`, so bold words inside a link's words hold no link either.
+function delimitedAt({ text, inLink }: LineReading, at: number): Mark | null {
   const strong = matchAt(STRONG, text, at);
   if (strong) {
-    return { end: at + strong[0].length, run: { kind: 'strong', runs: inlineRuns(strong[1], inLink) } };
+    return { end: at + strong[0].length, run: { kind: 'strong', runs: readRuns(strong[1], inLink) } };
   }
   const code = matchAt(CODE, text, at);
   if (code) {
     return { end: at + code[0].length, run: { kind: 'code', text: code[1] } };
   }
   const em = matchAt(EM, text, at);
-  return em ? { end: at + em[0].length, run: { kind: 'em', runs: inlineRuns(em[1], inLink) } } : null;
+  return em ? { end: at + em[0].length, run: { kind: 'em', runs: readRuns(em[1], inLink) } } : null;
 }
 
-// In a link's words (`inLink`), a link or a bare address stays as written, since a link holds no link.
-function markAt(reading: LineReading, at: number, inLink: boolean): Mark | null {
-  const { text } = reading;
+function markAt(reading: LineReading, at: number): Mark | null {
+  const { text, inLink } = reading;
   if (text[at] === '!') {
     return imageAt(reading, at);
   }
@@ -189,7 +193,7 @@ function markAt(reading: LineReading, at: number, inLink: boolean): Mark | null 
     return inLink ? null : linkAt(reading, at);
   }
   if (text[at] === '*' || text[at] === '\x60') {
-    return delimitedAt(text, at, inLink);
+    return delimitedAt(reading, at);
   }
   if (inLink) {
     return null;
@@ -198,12 +202,12 @@ function markAt(reading: LineReading, at: number, inLink: boolean): Mark | null 
   return address ? { end: at + address[0].length, run: addressRun(address[1]) } : null;
 }
 
-export function inlineRuns(text: string, inLink = false): InlineRun[] {
-  const reading: LineReading = { text, labelEnd: -1, linkTails: new Map(), imageTails: new Map() };
+function readRuns(text: string, inLink: boolean): InlineRun[] {
+  const reading: LineReading = { text, inLink, labelEnd: -1, linkTails: new Map(), imageTails: new Map() };
   const runs: InlineRun[] = [];
   let cursor = 0;
   for (let at = 0; at < text.length; at += 1) {
-    const mark = MARK_STARTS.has(text[at]) ? markAt(reading, at, inLink) : null;
+    const mark = MARK_STARTS.has(text[at]) ? markAt(reading, at) : null;
     if (!mark) {
       continue;
     }
@@ -218,6 +222,11 @@ export function inlineRuns(text: string, inLink = false): InlineRun[] {
     runs.push({ kind: 'text', text: text.slice(cursor) });
   }
   return runs;
+}
+
+// The runs of one line of the answer.
+export function inlineRuns(text: string): InlineRun[] {
+  return readRuns(text, false);
 }
 
 interface ListItemLine {
@@ -279,13 +288,14 @@ function addLine(blocks: AnswerBlock[], line: string, afterBlank: boolean): void
 }
 
 // The blocks with every link the guards do not allow turned back into its words, inside bold and
-// italic text too. The words keep their own bold, italic and code.
+// italic text too. The words keep their own bold, italic and code. A link's words go through the same check,
+// so the result holds whatever reading made the blocks.
 export function keepAllowedLinks(blocks: AnswerBlock[], allowed: (href: string) => boolean): AnswerBlock[] {
   const runs = (items: InlineRun[]): InlineRun[] => items.flatMap((run): InlineRun[] => {
-    if (run.kind === 'strong' || run.kind === 'em') {
+    if (run.kind === 'strong' || run.kind === 'em' || (run.kind === 'link' && allowed(run.href))) {
       return [{ ...run, runs: runs(run.runs) }];
     }
-    return run.kind === 'link' && !allowed(run.href) ? run.runs : [run];
+    return run.kind === 'link' ? runs(run.runs) : [run];
   });
   return blocks.map((block) => {
     if (block.kind === 'code' || block.kind === 'rule') {
