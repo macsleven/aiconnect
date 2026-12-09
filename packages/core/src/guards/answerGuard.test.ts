@@ -96,6 +96,33 @@ test('an address a result gives as a whole field is the tools\' own, at any dept
   }
 });
 
+test('a tool\'s address passes however the answer writes the same page', () => {
+  const pages: [given: string, written: string][] = [
+    ['https://fr.wikipedia.org/wiki/Caf%C3%A9', 'https://fr.wikipedia.org/wiki/Café'],
+    ['https://fr.wikipedia.org/wiki/Café', 'https://fr.wikipedia.org/wiki/Caf%C3%A9'],
+    ['https://he.wikipedia.org/wiki/%D7%A7%D7%A4%D7%94', 'https://he.wikipedia.org/wiki/קפה'],
+    ['https://cafe-noa.example/caf%c3%a9', 'https://cafe-noa.example/caf%C3%A9'],
+    ['https://Cafe-Noa.example/menu', 'https://cafe-noa.example/menu'],
+    ['https://cafe-noa.example:443/menu', 'https://cafe-noa.example/menu'],
+    ['https://cafe-noa.example/menu/', 'https://cafe-noa.example/menu'],
+  ];
+  for (const [given, written] of pages) {
+    const context = withResults(JSON.stringify({ title: 'Café', url: given }));
+    assert.equal(stopped(`Read ${written} first.`, context), null, written);
+    assert.equal(stopped(`Read [Café](${written}) first.`, context), null, written);
+  }
+});
+
+test('a tool\'s address lets through only the page it leads to', () => {
+  const context = withResults(JSON.stringify({ url: 'https://fr.wikipedia.org/wiki/Caf%C3%A9' }));
+  assert.equal(stopped('Read https://fr.wikipedia.org/wiki/Cafe first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org/wiki/Caf%C3%A9s first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org:8443/wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org.attacker.example/wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org@attacker.example/wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read http://fr.wikipedia.org/wiki/Caf%C3%A9 first.', context), 'link');
+});
+
 test('a result added to the conversation\'s list gives its addresses from then on', () => {
   const toolResults: string[] = [];
   const context = { ...SITE, toolResults };
