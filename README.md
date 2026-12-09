@@ -10,7 +10,7 @@
 
 **Add an AI chat to your website that answers on each visitor's own ChatGPT, Claude or Gemini plan. Your site pays nothing per answer and holds no provider key.**
 
-[Try it live](https://tensorpass.app) · [Docs](https://tensorpass.app/docs) · [AI Wallet for Chrome](https://chromewebstore.google.com/detail/ai-wallet/gkmgamdkmlidbjfmheeghkcjdofdafge) · [AI Wallet for Firefox](https://addons.mozilla.org/en-US/firefox/addon/ai-wallet/) · [TensorPass for iPhone and iPad](https://apps.apple.com/app/tensorpass/id6840627315)
+[Try it live](https://tensorpass.app) · [Open in StackBlitz](https://stackblitz.com/github/tensorpass/aiconnect/tree/main/examples/web-components?file=index.html) · [Docs](https://tensorpass.app/docs) · [AI Wallet for Chrome](https://chromewebstore.google.com/detail/ai-wallet/gkmgamdkmlidbjfmheeghkcjdofdafge) · [AI Wallet for Firefox](https://addons.mozilla.org/en-US/firefox/addon/ai-wallet/) · [TensorPass for iPhone and iPad](https://apps.apple.com/app/tensorpass/id6840627315)
 
 ## Try it in one minute
 
@@ -26,6 +26,10 @@ One script tag and one element add a chat to any page, with the script served fr
 <script src="https://cdn.jsdelivr.net/npm/@tensorpass/aiconnect-elements@0.1/dist/aiconnect-elements.js" defer></script>
 <aiconnect-chat variant="popup" mcp="/api/mcp" system="You answer questions about this site."></aiconnect-chat>
 ```
+
+[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/tensorpass/aiconnect/tree/main/examples/web-components?file=index.html)
+
+The [example in `examples/web-components`](examples/web-components) runs this chat on a bookshop page with its own MCP server, in your browser on StackBlitz. Open its preview in its own tab so AI Wallet can reach it.
 
 React, Next.js, Vue, Svelte, WordPress and Shopify have their own quickstarts below and in the [docs](https://tensorpass.app/docs).
 
@@ -80,7 +84,7 @@ The [introduction](https://tensorpass.app/docs) describes a whole visit step by 
 
 ## Packages
 
-The SDK is four packages under the `@tensorpass` scope, plus a demo, a WordPress plugin and a Claude Code plugin.
+The SDK is four packages under the `@tensorpass` scope, plus a demo, an example, a WordPress plugin and a Claude Code plugin.
 
 | Package | What it gives your site |
 | --- | --- |
@@ -89,8 +93,9 @@ The SDK is four packages under the `@tensorpass` scope, plus a demo, a WordPress
 | `@tensorpass/aiconnect-elements` | The interface modules as Web Components, `<aiconnect-chat>` and `<aiconnect-search>`, in one script for sites without React, and a loader of 8 KB that loads that script when the visitor reaches for the chat. |
 | `@tensorpass/aiconnect-design` | The `--aic-*` CSS tokens in light and dark, the TensorPass mark, the providers' marks and the key card colours shared by the wallet and the website. |
 | `apps/demo` | A bookshop playground on port 4605, with every module at `?module=panel`, `popup`, `inline`, `page` or `search`, and the Web Components at `/elements.html`. |
+| `examples/web-components` | A plain HTML page with a chat and a bookshop MCP server, which opens in StackBlitz. |
 | `integrations/wordpress` | The WordPress plugin: the chat as a block and a shortcode, and the site's posts served as an MCP server. |
-| `integrations/claude-code` | The Claude Code plugin: the five skills of `skills` and the two TensorPass MCP servers. |
+| `integrations/claude-code` | The Claude Code plugin: the five skills in its `skills` folder and the two TensorPass MCP servers. |
 
 ## Install AI Connect
 
@@ -285,6 +290,19 @@ const model = new ChatOpenAI({
 
 Any account in the wallet can answer any of these protocols. For example, a Claude plan can answer a request from the OpenAI SDK. The model in each answer is the one the visitor picked for your site in the wallet, and the answer reports its name. The [AI SDK guide](https://tensorpass.app/docs/guides/existing-sdks) has a page for each SDK, including LlamaIndex.
 
+The Vercel AI SDK's `openai()` models have their `store` option on by default, and with it they send an earlier answer as an `item_reference` to its id. `AiConnect.fetch` keeps the last 256 answers it gave in memory, for each `AiConnect`, and reads each reference from them. A chat the site saves and restores, for example after a reload, names answers of an earlier page, and the fetch refuses it with a 400. Such a site sets `store: false` once on the model, and the SDK then sends each earlier answer in full:
+
+```ts
+import { defaultSettingsMiddleware, wrapLanguageModel } from 'ai';
+
+const model = wrapLanguageModel({
+  model: provider('gpt-4o-mini'),
+  middleware: defaultSettingsMiddleware({ settings: { providerOptions: { openai: { store: false } } } }),
+});
+```
+
+One call takes the same setting as `providerOptions: { openai: { store: false } }`. The wallet stores no conversation, so the `conversation` and `previousResponseId` options of the OpenAI provider get a 400.
+
 ## WordPress and Shopify
 
 The WordPress plugin in `integrations/wordpress` adds the chat as a block and a shortcode, and serves the site's published posts and pages as an MCP server, so the visitor's model searches the site before it answers. It needs WordPress 6.5 or later with PHP 8.1. The plugin is not in the WordPress plugin directory yet; `integrations/wordpress/scripts/package.sh` builds its zip. See the [WordPress quickstart](https://tensorpass.app/docs/quickstart/wordpress).
@@ -293,7 +311,7 @@ On Shopify, AI Connect comes as an app with a theme app extension: the merchant 
 
 ## Expose your site's tools over MCP
 
-Your site serves its tools from an MCP server, and the visitor's model calls them from the page. `McpToolSource` is the MCP client of `@tensorpass/aiconnect`. It connects over Streamable HTTP on first use, reads the tool list once and returns each result as text.
+Your site serves its tools from an MCP server, and the visitor's model calls them from the page. `McpToolSource` is the MCP client of `@tensorpass/aiconnect`. It connects over Streamable HTTP on first use, reads the tool list at each question, so a visitor who signs in gets the tools of their account, and returns each result as text.
 
 ```ts
 import { McpToolSource } from '@tensorpass/aiconnect';
@@ -301,11 +319,13 @@ import { McpToolSource } from '@tensorpass/aiconnect';
 const tools = new McpToolSource('/api/mcp', 'Bookshop');
 ```
 
+A server of the 2026-07-28 revision may give its tool list a cache lifetime (`cacheHints` with `ttlMs`), and the source then reuses the list until that lifetime ends. The login the site's cookie or `fetch` sends is out of the source's sight, so a page that signs a visitor in or out without loading a new page calls `tools.authorizationChanged()` at that moment. The next question reads the list again for the new login, and the source keeps reusing that one. A module given `mcp` builds its own source, so such a page gives the module this source as `tools`.
+
 The tool loop of `useAiChat` and `runConversation` calls the tools the model asks for, in order, and sends the results back until the model answers in plain text, for 6 steps by default. When a tool throws, the model receives a `Tool error:` result and the conversation goes on. Your MCP server is reachable without the page, so it should validate each argument and check each result before returning it. The [MCP guide](https://tensorpass.app/docs/guides/mcp-tools) shows how to serve and design your tools.
 
 ## Skills for coding agents
 
-The `skills` folder holds five [Agent Skills](https://agentskills.io/specification) for Claude Code, Cursor, Codex, Gemini CLI and any agent that reads skills:
+The `integrations/claude-code/skills` folder holds five [Agent Skills](https://agentskills.io/specification) for Claude Code, Cursor, Codex, Gemini CLI and any agent that reads skills:
 
 | Skill | Use it to |
 | --- | --- |
@@ -512,7 +532,10 @@ Yes. All four packages are available under the `@tensorpass` scope. The install 
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains the set up, the layout, the rules the linter enforces and how a pull request is checked. The connectors live in the wallet, so a new AI provider is proposed through the [connector form](https://tensorpass.app/connectors/propose). The [code of conduct](CODE_OF_CONDUCT.md) applies to every space of the project.
 
+Working on the repository needs Node.js 26 or later, and `npm ci` on an older Node.js stops with `EBADENGINE`. The published packages declare no Node.js version. Install the dependencies once with `npm ci`, then build before the tests:
+
 ```bash
+npm ci              # install the dependencies
 npm run build       # build every package
 npm test            # unit tests
 npm run lint

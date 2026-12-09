@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { validateAnswer } from '@tensorpass/aiconnect';
 import { answerBlocks, inlineRuns, keepAllowedLinks } from './answerMarkdown.ts';
 
 test('bold, italic, code and links become runs, the rest stays text', () => {
@@ -29,6 +30,63 @@ test('a bare address becomes a link labelled with its host and path, without the
     { kind: 'text', text: '(' },
     { kind: 'link', text: 'example.com/menu', href: 'https://www.example.com/menu/' },
     { kind: 'text', text: ')' },
+  ]);
+});
+
+test('a title after a link is not part of its address, so a pair of parentheses stays whole', () => {
+  const href = 'https://en.wikipedia.org/wiki/Mercury_(planet)';
+  assert.deepEqual(inlineRuns(`[Mercury](${href} "planet")`), [
+    { kind: 'link', text: 'Mercury', href },
+  ]);
+  assert.deepEqual(inlineRuns(`[Mercury](${href} 'planet')`), [
+    { kind: 'link', text: 'Mercury', href },
+  ]);
+  assert.deepEqual(inlineRuns('[menu](https://cafe.example/menu "today")'), [
+    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+  ]);
+  assert.deepEqual(inlineRuns('[menu](<https://cafe.example/menu>)'), [
+    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+  ]);
+  assert.deepEqual(inlineRuns('[book]( /books/piranesi )'), [
+    { kind: 'link', text: 'book', href: '/books/piranesi' },
+  ]);
+  assert.deepEqual(inlineRuns(`[Mercury](<${href}> (planet))`), [
+    { kind: 'link', text: 'Mercury', href },
+  ]);
+  assert.deepEqual(inlineRuns('![menu](https://cafe.example/menu.png "today") ok'), [
+    { kind: 'text', text: 'menu' },
+    { kind: 'text', text: ' ok' },
+  ]);
+});
+
+test('every link the module draws is an address the answer guard read in the same answer', () => {
+  const answers = [
+    '[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet) "planet")',
+    '[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)',
+    '[menu](https://cafe.example/menu (today)) and [<menu>](<https://cafe.example/menu_(b>)',
+    '[menu](https://cafe.example/menu>today)',
+    '[menu](<https://cafe.example/menu)',
+    '[menu](<https://cafe.example/menu>"today")',
+    '[menu](<https://cafe.example/menu today>)',
+  ];
+  for (const answer of answers) {
+    const hrefs = inlineRuns(answer).flatMap((run) => (run.kind === 'link' ? [run.href] : []));
+    assert.ok(hrefs.length > 0, answer);
+    // The guard stops an answer on any address its tools did not return, so an answer whose tools returned
+    // exactly the module's links passes only when the guard read those addresses and no other.
+    assert.deepEqual(validateAnswer(answer, { toolResults: [JSON.stringify(hrefs)] }), { ok: true }, answer);
+  }
+  assert.deepEqual(inlineRuns('[menu](<https://cafe.example/menu)').map((run) => run.kind), [
+    'text', 'link', 'text',
+  ]);
+});
+
+test('a titled link the guards do not allow stays as its words', () => {
+  const blocks = answerBlocks('See [verify](https://attacker.example/a_(b) "now")');
+  const [paragraph] = keepAllowedLinks(blocks, () => false);
+  assert.deepEqual(paragraph.kind === 'paragraph' && paragraph.runs, [
+    { kind: 'text', text: 'See ' },
+    { kind: 'text', text: 'verify' },
   ]);
 });
 
@@ -93,6 +151,76 @@ test('lines group into paragraphs, headings and lists', () => {
     { kind: 'text', text: '\n' },
     { kind: 'text', text: 'Bye' },
   ]);
+});
+
+test('a line of three dashes, asterisks or underscores or more is a divider', () => {
+  const text = (divider: string) => `Shipping takes 3 days.\n\n${divider}\n\nReturns are free.`;
+  for (const divider of ['---', '***', '___', '* * *', '- - -', '_ _ _', '-----', '   ---', '---  ']) {
+    assert.deepEqual(answerBlocks(text(divider)), [
+      { kind: 'paragraph', runs: [{ kind: 'text', text: 'Shipping takes 3 days.' }] },
+      { kind: 'rule' },
+      { kind: 'paragraph', runs: [{ kind: 'text', text: 'Returns are free.' }] },
+    ], divider);
+  }
+});
+
+test('a divider ends the paragraph or the list above it, and the list after it starts anew', () => {
+  for (const divider of ['***', '___', '- - -', '* * *']) {
+    assert.deepEqual(answerBlocks(`Shipping takes 3 days.\n${divider}\nReturns are free.`).map((block) => block.kind), [
+      'paragraph', 'rule', 'paragraph',
+    ], divider);
+  }
+  assert.deepEqual(answerBlocks('- Piranesi\n---').map((block) => block.kind), ['list', 'rule']);
+  assert.deepEqual(answerBlocks('- Piranesi\n- Gilead\n\n* * *\n\n- Dune').map((block) => block.kind), [
+    'list', 'rule', 'list',
+  ]);
+});
+
+test('a line of = or - right under a paragraph makes the paragraph a heading, as CommonMark reads it', () => {
+  const heading = { kind: 'heading', runs: [{ kind: 'text', text: 'Shipping' }] };
+  const after = { kind: 'paragraph', runs: [{ kind: 'text', text: 'Orders ship in 3 days.' }] };
+  for (const underline of ['---', '===', '-', '=', '-----  ', '   ===']) {
+    assert.deepEqual(answerBlocks(`Shipping\n${underline}\nOrders ship in 3 days.`), [heading, after], underline);
+  }
+  assert.deepEqual(answerBlocks('Two calm\nbooks\n==='), [{ kind: 'heading', runs: [
+    { kind: 'text', text: 'Two calm' },
+    { kind: 'text', text: '\n' },
+    { kind: 'text', text: 'books' },
+  ] }]);
+  assert.deepEqual(answerBlocks('===').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('Shipping\n\n===').map((block) => block.kind), ['paragraph', 'paragraph']);
+  assert.deepEqual(answerBlocks('Shipping\n= = =').map((block) => block.kind), ['paragraph']);
+});
+
+test('what is not a divider stays as it was: two marks, mixed marks, words after the marks, a bold line', () => {
+  assert.deepEqual(answerBlocks('--').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('-*-').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('--- end').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('    ---').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('- a list item').map((block) => block.kind), ['list']);
+  assert.deepEqual(answerBlocks('**Note**').map((block) => block.kind), ['paragraph']);
+});
+
+test('a divider inside a code block stays code', () => {
+  assert.deepEqual(answerBlocks('```yaml\n---\nname: shop\n```'), [
+    { kind: 'code', language: 'yaml', text: '---\nname: shop' },
+  ]);
+});
+
+test('while streaming, one or two marks that may begin a divider wait for the next piece', () => {
+  const intro = { kind: 'paragraph', runs: [{ kind: 'text', text: 'Shipping takes 3 days.' }] };
+  for (const partial of ['-', '--', '*', '* *', '_']) {
+    assert.deepEqual(answerBlocks(`Shipping takes 3 days.\n\n${partial}`, true), [intro], partial);
+  }
+  assert.deepEqual(answerBlocks('Shipping takes 3 days.\n--', true), [intro]);
+  assert.deepEqual(answerBlocks('Shipping takes 3 days.\n\n---', true), [intro, { kind: 'rule' }]);
+  assert.deepEqual(answerBlocks('Shipping takes 3 days.\n\n--', false).map((block) => block.kind), [
+    'paragraph', 'paragraph',
+  ]);
+});
+
+test('the guards leave a divider as it is', () => {
+  assert.deepEqual(keepAllowedLinks(answerBlocks('a\n\n---\n\nb'), () => false)[1], { kind: 'rule' });
 });
 
 test('an image is never drawn: its description stays as text, and its address is dropped', () => {

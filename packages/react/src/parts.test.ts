@@ -92,6 +92,37 @@ test('each item of a list in the answer takes the direction of its own words, so
   assert.match(page, /<ul><li dir="auto">short<\/li><li dir="auto">slow<\/li><\/ul>/);
 });
 
+test('a tool still working when the visitor stopped the answer shows as stopped, not running', () => {
+  const call = { id: 'c1', name: 'search', arguments: { query: 'calm reads' } };
+  const turn: ChatTurn = { question: 'Which book next?', answer: '', tools: [{ call, result: null }] };
+  const draw = (live: boolean) => renderToStaticMarkup(createElement(parts.PartsProvider, {
+    locale: 'en',
+    children: createElement(parts.TurnBody, {
+      turn, live, stopped: !live, view: {}, linkAllowed: NO_LINKS, attachments: [],
+    }),
+  }));
+  const { toolRunning, toolStopped } = builtInModuleMessages.en;
+  const stopped = draw(false);
+  assert.ok(stopped.includes('data-status="stopped"') && stopped.includes(toolStopped), stopped);
+  assert.ok(!stopped.includes('data-status="running"'), stopped);
+  const live = draw(true);
+  assert.ok(live.includes('data-status="running"') && live.includes(toolRunning), live);
+  const hostList = renderToStaticMarkup(createElement(parts.PartsProvider, {
+    locale: 'en', children: createElement(parts.ToolActivityList, { tools: turn.tools }),
+  }));
+  assert.ok(hostList.includes('data-status="running"'), hostList);
+});
+
+test('a divider in the answer is drawn as a line, with the caret after it while the answer streams', () => {
+  const text = 'Shipping takes 3 days.\n\n---\n\nReturns are free.\n\n* * *';
+  const draw = (streaming: boolean) => renderToStaticMarkup(createElement(parts.PartsProvider, {
+    children: createElement(parts.AnswerText, { text, streaming, linkAllowed: NO_LINKS }),
+  }));
+  assert.match(draw(false), /<p>Shipping takes 3 days\.<\/p><hr\/><p>Returns are free\.<\/p><hr\/><\/div>/);
+  assert.doesNotMatch(draw(false), /---|\* \*|<ul>/);
+  assert.match(draw(true), /<hr\/><span class="aic-caret" aria-hidden="true"><\/span><\/div>/);
+});
+
 test('the entry exports the parts a host draws, and nothing else at run time', () => {
   assert.deepEqual(Object.keys(parts).sort(), [
     'AnswerText', 'AttachButton', 'AttachmentChip', 'Composer', 'ComposerAttachments', 'DropZone', 'Lightbox',
