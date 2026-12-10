@@ -97,7 +97,7 @@ const enModules: ModuleMessages = {
   attachDrop: 'Drop to attach',
   attachRefusedType: 'This type of file cannot be attached. Choose another file.',
   attachRefusedSize: 'Too large to attach. The files of one question stay under {size}.',
-  attachRefusedCount: 'Too many files to attach. The most one question takes: {count}.',
+  attachRefusedCount: 'Too many files to attach. Limit per question: {count}.',
   attachUnreadable: 'Your browser could not read {name}. Attach it again, or choose another file.',
   attachmentRemove: 'Remove {name}',
   attachmentReading: 'Reading',
@@ -149,7 +149,7 @@ const frModules: ModuleMessages = {
   attachDrop: 'Déposez pour joindre',
   attachRefusedType: 'Ce type de fichier ne peut pas être joint. Choisissez un autre fichier.',
   attachRefusedSize: 'Fichier trop lourd. Les fichiers d\'une question restent sous {size}.',
-  attachRefusedCount: 'Trop de fichiers à joindre. Le maximum par question\u00a0: {count}.',
+  attachRefusedCount: 'Trop de fichiers à joindre. Maximum par question\u00a0: {count}.',
   attachUnreadable: 'Votre navigateur n\'a pas pu lire {name}. Joignez-le de nouveau, ou choisissez un autre '
     + 'fichier.',
   attachmentRemove: 'Retirer {name}',

@@ -60,7 +60,7 @@ test('the steps around a wallet name TensorPass in the app and over the local co
 
 test('the refusal of a file over the count reads right for any count, one included', () => {
   assert.equal(builtInModuleMessages.en.attachRefusedCount.replaceAll('{count}', '1'),
-    'Too many files to attach. The most one question takes: 1.');
+    'Too many files to attach. Limit per question: 1.');
   // Chinese counts with a measure word and no plural; every other language gives the count after a colon.
   for (const [locale, messages] of Object.entries(builtInModuleMessages)) {
     const pattern = locale === 'zh' ? /最多添加 \{count\} 个文件/ : /:\s?\{count\}\.$/u;
