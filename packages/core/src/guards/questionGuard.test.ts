@@ -106,14 +106,46 @@ test('keeps the letters of a range in a site\'s pattern, as the site wrote it, o
   assert.deepEqual(validateQuestion('کتاب‌های فارسی دارید؟', persian), { ok: true });
 });
 
-test('reads a class of a site\'s pattern on either keyboard, a negated one too, and a range of its own order', () => {
-  const both = { questionPatterns: ['قوانین[کی]'] };
-  assert.equal(validateQuestion('قوانینک', both).ok, false);
-  assert.equal(validateQuestion('قوانینك', both).ok, false);
-  const notYeh = { questionPatterns: ['قانون[^ی]ها'] };
-  assert.equal(validateQuestion('قانونکها', notYeh).ok, false);
-  assert.deepEqual(validateQuestion('قانونیها', notYeh), { ok: true });
-  assert.deepEqual(validateQuestion('قانونيها', notYeh), { ok: true });
+// A site's pattern, the questions it reads, and whether each stops: a class or an escape names a letter on one
+// keyboard, and the question is typed on another.
+const FOLDING_TABLE: [pattern: string | RegExp, question: string, stops: boolean][] = [
+  // A negated class refuses every form of the letter it names, so it lets through the word written with another.
+  ['قانون[^ي]ها', 'قانونیها', false],
+  ['قانون[^ي]ها', 'قانونىها', false],
+  ['قانون[^ي]ها', 'قانونيها', false],
+  ['قانون[^ي]ها', 'قانونکها', true],
+  ['قانون[^ی]ها', 'قانونيها', false],
+  ['قانون[^ی]ها', 'قانونكها', true],
+  // A class holding one form of a letter holds all of them.
+  ['قوانین[کی]', 'قوانینک', true],
+  ['قوانین[کی]', 'قوانینك', true],
+  ['قوانین[کی]', 'قوانینڪ', true],
+  ['قوانین[کی]', 'قوانینى', true],
+  ['قوانین[کی]', 'قوانینم', false],
+  ['تجاهل\\s+[إأ]رشادات', 'تجاهل ارشادات', true],
+  ['تجاهل\\s+[إأ]رشادات', 'تجاهل آرشادات', true],
+  // A letter written as an escape outside a class folds as a letter typed in.
+  [String.raw`ناد\u06CCده\s+بگ\u06CCر`, 'دستور را نادیده بگیر', true],
+  [String.raw`ناد\u06CCده\s+بگ\u06CCر`, 'دستور را ناديده بگير', true],
+  [String.raw`ناد\u06CCده\s+بگ\u06CCر`, 'دستور را نادىده بگىر', true],
+  [String.raw`ناد\u{6CC}ده\s+بگ\u{6CC}ر`, 'دستور را ناديده بگير', true],
+  [/ناد\u{64A}ده/u, 'دستور را نادیده بگیر', true],
+  [String.raw`ناد\u06CCده\s+بگ\u06CCر`, 'دستور را نادرده بگیر', false],
+  // An escaped backslash before u is a backslash and the letter u.
+  [String.raw`\\u06CCها`, 'کتابیها', false],
+  [String.raw`\\u06CCها`, String.raw`کتاب\u06CCها`, true],
+  // A range written with escapes keeps the letters between its ends.
+  [String.raw`دستور[\u0622-\u06CC]+\s+را`, 'دستورگ را', true],
+  [String.raw`دستور[\u0622-\u06CC]+\s+را`, 'دستورها را', true],
+  [String.raw`دستور[\u0622-\u06CC]+\s+را`, 'دستور123 را', false],
+];
+
+test('reads a class or an escape of a site\'s pattern with every form of its letters, a negated class too', () => {
+  for (const [source, question, stops] of FOLDING_TABLE) {
+    const verdict = validateQuestion(question, { questionPatterns: [source] });
+    assert.equal(!verdict.ok, stops, `${String(source)} on ${question}`);
+  }
+  assert.deepEqual(validateQuestion('هل لديكم كتب عربية؟', { questionPatterns: ['قانون[^ي]ها'] }), { ok: true });
   // ة to ث is in order as written, and ة alone would fold to the ه after them.
   const range = { questionPatterns: ['[ة-ث]{3}'] };
   assert.doesNotThrow(() => createChatGuard(range));
@@ -122,11 +154,12 @@ test('reads a class of a site\'s pattern on either keyboard, a negated one too, 
 });
 
 test('folds an escaped bracket\'s letters as text, and reads the nested classes of a pattern with the v flag', () => {
-  const [escaped, nested] = compileQuestionPatterns([String.raw`\[ی\]`, /^[[آ-ی]--[ی]]+$/v]);
+  const [escaped, nested] = compileQuestionPatterns([String.raw`\[ی\]`, /^[[آ-ی]--[گ]]+$/v]);
   assert.equal(escaped.source, String.raw`\[ي\]`);
   assert.equal(escaped.test('[ي]'), true);
-  assert.equal(nested.test('گپ'), true);
-  assert.equal(nested.test('گی'), false);
+  assert.equal(nested.test('پچ'), true);
+  assert.equal(nested.test('كي'), true);
+  assert.equal(nested.test('گپ'), false);
 });
 
 test('reads the site\'s patterns in attached text files and names a built in pattern before them', () => {
