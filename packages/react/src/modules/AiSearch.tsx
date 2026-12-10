@@ -6,6 +6,7 @@
 import { useId, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { useAiConnect } from '../AiConnectProvider.tsx';
+import { fieldDirection } from './fieldDirection.ts';
 import { isImeKey } from './inputMethod.ts';
 import { AccountBadge } from './parts/AccountBadge.tsx';
 import { StopButton } from './parts/Composer.tsx';
@@ -110,10 +111,6 @@ function SearchBar({ bar, chat, started, placeholder, analytics, voice }: Search
     bar.clear();
     input.current?.focus();
   };
-  // The query takes the direction of its own words, as the question box's text does, so an English query in a
-  // Hebrew or Arabic bar keeps its question mark at its end. An empty bar has none, so it keeps the module's,
-  // and its placeholder reads in the module's language.
-  const fieldDirection = bar.text ? 'auto' : undefined;
   if (dictation.status !== 'idle') {
     return (
       <form className="aic-search-bar" role="search" data-dictating onSubmit={(event) => event.preventDefault()}>
@@ -126,7 +123,7 @@ function SearchBar({ bar, chat, started, placeholder, analytics, voice }: Search
       <label htmlFor={inputId} className="aic-visually-hidden">{moduleMessages.searchLabel}</label>
       <SearchIcon />
       <input ref={input} id={inputId} className="aic-search-input" type="search" enterKeyHint="search"
-        autoComplete="off" dir={fieldDirection} value={bar.text}
+        autoComplete="off" dir={fieldDirection(bar.text)} value={bar.text}
         placeholder={placeholder ?? moduleMessages.searchPlaceholder}
         onKeyDown={bar.onKeyDown} onChange={(event) => bar.setText(event.target.value)} />
       {(bar.text || started) && !chat.busy ? (
