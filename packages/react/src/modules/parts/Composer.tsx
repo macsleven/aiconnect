@@ -3,14 +3,14 @@
 // question's files above the text, takes files pasted into it, and offers the attach button; when the site
 // takes voice, its microphone button turns the box into the dictation bar, whose transcript lands in the text.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent, FormEvent, KeyboardEvent, RefObject } from 'react';
 import type { Dictation, ReadableParts } from '@tensorpass/aiconnect';
 import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 import { useModuleCopy } from '../../ModuleCopyContext.ts';
 import { fieldDirection } from '../fieldDirection.ts';
 import { isImeKey } from '../inputMethod.ts';
-import { pointsByTouch } from '../mediaQuery.ts';
+import { useFocusHandoff } from '../useFocusHandoff.ts';
 import { AttachButton } from './attachments/AttachButton.tsx';
 import { ComposerAttachments } from './attachments/AttachmentRows.tsx';
 import type { Attachments } from './attachments/useAttachments.ts';
@@ -52,26 +52,12 @@ export function fitHeight(field: HTMLTextAreaElement | null): void {
 }
 
 // Stop leaves when the answer ends, whether the visitor stopped it or it ended on its own, and Send takes its
-// place. A Stop that held the focus hands it to the question field, read from the button's own root so it works
-// inside a shadow root too: the focus would otherwise fall to the page's body. On a touch screen the field stays
-// unfocused, since focusing it there opens the keyboard. The check runs as the button leaves, before React takes
-// it out of the page.
-export function StopButton({ onStop, fieldRef }: { onStop: () => void; fieldRef?: RefObject<HTMLElement | null> }) {
+// place. A Stop that held the focus hands it to the module's field.
+export function StopButton({ onStop }: { onStop: () => void }) {
   const { moduleMessages } = useModuleCopy();
-  const button = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const own = button.current;
-    // The field stays the same element while Stop shows.
-    const field = fieldRef?.current;
-    return () => {
-      const root = own?.getRootNode() as Document | ShadowRoot | undefined;
-      if (own && root?.activeElement === own && !pointsByTouch()) {
-        field?.focus();
-      }
-    };
-  }, [fieldRef]);
+  const handoff = useFocusHandoff<HTMLButtonElement>();
   return (
-    <button ref={button} type="button" className="aic-stop" onClick={onStop}>
+    <button ref={handoff} type="button" className="aic-stop" onClick={onStop}>
       <i aria-hidden="true" />{moduleMessages.stop}
     </button>
   );
@@ -164,7 +150,7 @@ export function Composer(props: ComposerProps) {
               aria-label={placeholder}
               onKeyDown={question.onKeyDown} onChange={question.onChange} onPaste={pasteHandler(attachments)} />
             {voiceOn && !busy ? <MicButton onClick={() => void voice.start()} /> : null}
-            {busy ? <StopButton onStop={onStop} fieldRef={fieldRef} /> : (
+            {busy ? <StopButton onStop={onStop} /> : (
               <button type="submit" className="aic-send" disabled={!question.canSend} aria-label={moduleMessages.send}
                 {...tracking}>
                 <SendIcon />

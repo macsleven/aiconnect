@@ -4,10 +4,11 @@
 // Each search starts a new conversation; Escape or the bar's clear button empties the bar and the answer.
 
 import { useId, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent } from 'react';
+import type { FormEvent, KeyboardEvent, RefObject } from 'react';
 import { useAiConnect } from '../AiConnectProvider.tsx';
 import { fieldDirection } from './fieldDirection.ts';
 import { isImeKey } from './inputMethod.ts';
+import { ModuleField } from './useFocusHandoff.ts';
 import { AccountBadge } from './parts/AccountBadge.tsx';
 import { StopButton } from './parts/Composer.tsx';
 import { DictationBar } from './parts/dictation/DictationBar.tsx';
@@ -90,6 +91,7 @@ function useSearchBar(chat: ModuleChat) {
 
 type SearchBarProps = Pick<AiSearchProps, 'placeholder' | 'analytics'> & {
   bar: ReturnType<typeof useSearchBar>;
+  input: RefObject<HTMLInputElement | null>;
   chat: ModuleChat;
   started: boolean;
   voice: boolean;
@@ -97,10 +99,9 @@ type SearchBarProps = Pick<AiSearchProps, 'placeholder' | 'analytics'> & {
 
 // The field with its buttons: clear once there is something to clear, which hands the field back
 // for the next question, then send, or Stop while the answer streams.
-function SearchBar({ bar, chat, started, placeholder, analytics, voice }: SearchBarProps) {
+function SearchBar({ bar, input, chat, started, placeholder, analytics, voice }: SearchBarProps) {
   const { moduleMessages } = useAiConnect();
   const inputId = useId();
-  const input = useRef<HTMLInputElement>(null);
   const sendTracking = analytics ? { 'data-analytics': `${analytics}-send` } : {};
   const dictation = useDictation(chat.dictation, (words) => {
     bar.setText((current) => [current.trimEnd(), words].filter(Boolean).join(' '));
@@ -132,7 +133,7 @@ function SearchBar({ bar, chat, started, placeholder, analytics, voice }: Search
         </button>
       ) : null}
       {voiceOn && !chat.busy ? <MicButton onClick={() => void dictation.start()} /> : null}
-      {chat.busy ? <StopButton onStop={chat.stop} fieldRef={input} /> : (
+      {chat.busy ? <StopButton onStop={chat.stop} /> : (
         <button type="submit" className="aic-send" disabled={!bar.text.trim()} aria-label={moduleMessages.send}
           {...sendTracking}>
           <ArrowIcon />
@@ -146,18 +147,22 @@ export function AiSearch({ ref, ...props }: AiSearchProps) {
   const { moduleMessages } = useAiConnect();
   const chat = useModuleChat(props);
   const bar = useSearchBar(chat);
+  // The search field, which the module's controls hand the focus to when they leave.
+  const input = useRef<HTMLInputElement>(null);
   useModuleHandle(ref, bar.search);
   const started = chat.turns.length > 0 || Boolean(chat.pendingQuestion);
   return (
     <ModuleAnalytics.Provider value={props.analytics}>
-      <div className={moduleClass('search', props.className)} dir={moduleMessages.dir}>
-        <SearchBar bar={bar} chat={chat} started={started} placeholder={props.placeholder}
-          analytics={props.analytics} voice={Boolean(props.attachments) && props.attachments?.voice !== false} />
-        {started ? (
-          <SearchResult chat={chat} toolLabels={props.toolLabels} renderToolResults={props.renderToolResults} />
-        ) : <Suggestions items={props.suggestions} onPick={bar.search} />}
-        <ModuleFoot credit={props.credit}>{props.footer}</ModuleFoot>
-      </div>
+      <ModuleField.Provider value={input}>
+        <div className={moduleClass('search', props.className)} dir={moduleMessages.dir}>
+          <SearchBar bar={bar} input={input} chat={chat} started={started} placeholder={props.placeholder}
+            analytics={props.analytics} voice={Boolean(props.attachments) && props.attachments?.voice !== false} />
+          {started ? (
+            <SearchResult chat={chat} toolLabels={props.toolLabels} renderToolResults={props.renderToolResults} />
+          ) : <Suggestions items={props.suggestions} onPick={bar.search} />}
+          <ModuleFoot credit={props.credit}>{props.footer}</ModuleFoot>
+        </div>
+      </ModuleField.Provider>
     </ModuleAnalytics.Provider>
   );
 }
