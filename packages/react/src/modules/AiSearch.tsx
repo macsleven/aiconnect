@@ -130,7 +130,7 @@ function SearchBar({ bar, chat, started, placeholder, analytics, voice }: Search
         </button>
       ) : null}
       {voiceOn && !chat.busy ? <MicButton onClick={() => void dictation.start()} /> : null}
-      {chat.busy ? <StopButton onStop={chat.stop} /> : (
+      {chat.busy ? <StopButton onStop={chat.stop} fieldRef={input} /> : (
         <button type="submit" className="aic-send" disabled={!bar.text.trim()} aria-label={moduleMessages.send}
           {...sendTracking}>
           <ArrowIcon />
