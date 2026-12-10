@@ -141,8 +141,8 @@ export function Composer(props: ComposerProps) {
         {dictating ? <DictationBar dictation={voice} /> : (
           <>
             {attachments?.policy ? <AttachButton policy={attachments.policy} onFiles={attachments.add} /> : null}
-            <textarea ref={fieldRef} className="aic-field-input" name="question" rows={1} dir={fieldDirection(question.text)}
-              enterKeyHint="send" value={question.text} placeholder={placeholder} aria-label={placeholder}
+            <textarea ref={fieldRef} className="aic-field-input" name="question" rows={1}
+              dir={fieldDirection(question.text)} enterKeyHint="send" value={question.text} placeholder={placeholder} aria-label={placeholder}
               onKeyDown={question.onKeyDown} onChange={question.onChange} onPaste={pasteHandler(attachments)} />
             {voiceOn && !busy ? <MicButton onClick={() => void voice.start()} /> : null}
             {busy ? <StopButton onStop={onStop} /> : (
