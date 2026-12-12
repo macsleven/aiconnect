@@ -49,3 +49,13 @@ test('a table of 2,000 rows and a quotation of 2,000 lines are read in a few mil
   assert.ok(readTime(`| A | B | C |\n|---|---|---|\n${rows}`) < 100);
   assert.ok(readTime(Array.from({ length: 2000 }, (_, index) => `> line ${index}`).join('\n')) < 100);
 });
+
+// A heading's closing run is read back from the end of its line: a pattern that tried every split of a run of
+// spaces between the words and the end took 6 to 10 s on the first of these lines.
+test('a heading line of 16,000 characters of spaces or hashes is read in a few milliseconds', () => {
+  const spaces = ' '.repeat(16_000);
+  for (const line of [`# a${spaces}x`, `# a${spaces}#`, `# ${' #'.repeat(8_000)}x`, `## ${'#'.repeat(16_000)} `]) {
+    const time = readTime(line);
+    assert.ok(time < 20, `${JSON.stringify(line.slice(0, 8))}: ${time.toFixed(2)} ms per reading`);
+  }
+});

@@ -26,6 +26,8 @@ const ANSWERS = [
   // Escapes inside and around bold and italic words, which an escaped asterisk neither opens nor closes.
   '**5 \\* 3 = 15** and \\*not italic\\* in *a **b** c*\n**I\'d pick *Piranesi* tonight**, file\\_name\n'
     + '\\# no heading\n- \\- item ***x** y*\n| \\| A | B \\\\|\n|---|---|\n| **a *b* c** | \\* |',
+  // Headings whose closing run of hashes arrives piece by piece.
+  '## Shipping ##\n# Returns #####  \n### C# tips ###\n## ##\nText\n## Issue #42\n### Rule \\###',
 ];
 
 function freeze(value: unknown): void {
