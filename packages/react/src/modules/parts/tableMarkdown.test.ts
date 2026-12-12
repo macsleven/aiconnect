@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateAnswer } from '@tensorpass/aiconnect';
 import { answerBlocks, keepAllowedLinks } from './answerMarkdown.ts';
-import type { AnswerBlock, InlineRun } from './answerMarkdown.ts';
+import type { InlineRun } from './answerInline.ts';
+import type { AnswerBlock } from './answerMarkdown.ts';
 import { splitRow } from './tableMarkdown.ts';
 
 // The median time of reading `text`, after one reading that compiles the code.
