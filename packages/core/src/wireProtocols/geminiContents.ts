@@ -57,6 +57,7 @@ interface GenerateBody {
     responseMimeType?: string;
     responseSchema?: JsonSchema;
     responseJsonSchema?: JsonSchema;
+    responseModalities?: string[];
   };
 }
 
@@ -73,6 +74,8 @@ const FINISH_REASONS: Record<FinishReason, string> = {
   length: 'MAX_TOKENS',
   contentFilter: 'SAFETY',
 };
+
+const TEXT_MODALITIES = new Set(['TEXT', 'MODALITY_UNSPECIFIED']);
 
 const TOOL_MODES: Record<string, ToolMode> = { AUTO: 'auto', NONE: 'none', ANY: 'required', VALIDATED: 'auto' };
 
@@ -246,6 +249,11 @@ function read(raw: Record<string, unknown>, url: URL): WireRequest {
   const generation = body.generationConfig ?? {};
   if ((generation.candidateCount ?? 1) > 1) {
     throw unsupported('several candidates per request');
+  }
+  // The wallet answers in text: an image or audio answer would come back as text, without its data.
+  const media = generation.responseModalities?.find((modality) => !TEXT_MODALITIES.has(modality));
+  if (media) {
+    throw unsupported(`answers in ${media.toLowerCase()}; ask for TEXT only`);
   }
   const mimeType = generation.responseMimeType;
   if (mimeType && !ANSWER_TYPES.has(mimeType)) {

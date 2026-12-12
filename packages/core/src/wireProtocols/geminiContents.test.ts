@@ -140,6 +140,18 @@ test('a function response carries the images of its parts after its response, an
   });
 });
 
+test('an image or audio answer is refused with a 400, since the wallet answers in text only', () => {
+  for (const modality of ['IMAGE', 'AUDIO']) {
+    const generationConfig = { responseModalities: ['TEXT', modality] };
+    assert.throws(() => geminiContents.read({ contents: QUESTION, generationConfig }, URL_GENERATE), {
+      status: 400, message: `AI Wallet does not take answers in ${modality.toLowerCase()}; ask for TEXT only`,
+    });
+  }
+  const generationConfig = { responseModalities: ['TEXT'] };
+  const read = geminiContents.read({ contents: QUESTION, generationConfig }, URL_GENERATE).request;
+  assert.deepEqual(read.messages, [{ role: 'user', content: 'Find me a book' }]);
+});
+
 test('an error has Google\'s shape and status, and a stream reports it as an event of the same shape', () => {
   const error = new WalletRequestError('Overloaded', 503);
   const shape = { error: { code: 503, message: 'Overloaded', status: 'UNAVAILABLE' } };
