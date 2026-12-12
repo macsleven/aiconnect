@@ -11,6 +11,7 @@ import type {
   ToolDefinition, ToolMessage, Usage,
 } from '../types.ts';
 import { parseToolArguments } from '../toolArguments.ts';
+import { toolResultText } from '../toolResults.ts';
 
 // The name OpenAI requires on a JSON schema, for a site that gave its schema none.
 const SCHEMA_NAME = 'answer';
@@ -60,9 +61,7 @@ function wireContent(content: string | ContentPart[]) {
 
 function wireMessage(message: ChatMessage): Record<string, unknown> {
   if (message.role === 'tool') {
-    const content = typeof message.content === 'string'
-      ? message.content
-      : message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n');
+    const content = typeof message.content === 'string' ? message.content : toolResultText(message.content);
     return { role: 'tool', tool_call_id: message.toolCallId, content };
   }
   if (message.role === 'assistant' && message.toolCalls?.length) {
@@ -172,6 +171,12 @@ export class AnswerAssembly {
 
   constructor(model: string) {
     this.model = model;
+  }
+
+  // Whether a chunk named how the answer finished. A stream that closes without one, and without `[DONE]`, was
+  // cut off (openAiCompatibleSession.ts).
+  hasFinishReason(): boolean {
+    return this.reason !== undefined;
   }
 
   // Takes one chunk and returns the text it adds.

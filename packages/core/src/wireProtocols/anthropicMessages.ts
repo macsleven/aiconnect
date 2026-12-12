@@ -7,10 +7,11 @@
 
 import { dataUrl, encodeBase64Text, textOf } from '../chatContent.ts';
 import type {
-  ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ToolCall, ToolChoice, ToolDefinition,
-  ToolResultPart, Usage,
+  ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ResponseFormat, ToolCall, ToolChoice,
+  ToolDefinition, ToolResultPart, Usage,
 } from '../types.ts';
 import { toolError } from '../toolError.ts';
+import { toolResultText } from '../toolResults.ts';
 import type { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
@@ -44,18 +45,24 @@ interface WireTool {
   input_schema?: JsonSchema;
 }
 
+interface OutputFormat {
+  type: string;
+  schema?: JsonSchema;
+}
+
 interface MessagesBody {
   system?: string | WireBlock[];
   messages?: WireMessage[];
   tools?: WireTool[];
   tool_choice?: { type: string; name?: string; disable_parallel_tool_use?: boolean };
-  output_config?: { format?: { type: string; schema?: JsonSchema } };
-  output_format?: { type: string; schema?: JsonSchema };
+  output_config?: { format?: OutputFormat | null };
+  output_format?: OutputFormat | null;
   max_tokens?: number;
   temperature?: number;
   top_p?: number;
   stop_sequences?: string[];
   stream?: boolean;
+  mcp_servers?: unknown[];
 }
 
 const STOP_REASONS: Record<FinishReason, string> = {
@@ -122,7 +129,7 @@ function failedResult(result: string | ToolResultPart[]): string | ToolResultPar
   if (typeof result === 'string') {
     return toolError(result);
   }
-  return [{ type: 'text', text: toolError(textOf(result)) }, ...result.filter((part) => part.type === 'image')];
+  return [{ type: 'text', text: toolError(toolResultText(result)) }, ...result.filter((part) => part.type === 'image')];
 }
 
 // A user turn carries the results of the previous tool calls first, then what the user wrote.
@@ -183,9 +190,24 @@ function readToolChoice(choice: MessagesBody['tool_choice']): ToolChoice | undef
   return TOOL_CHOICES[choice.type];
 }
 
+// Anthropic takes one output format, an answer in JSON that follows a schema, and answers 400 to any other type.
+function readFormat(format: OutputFormat | null | undefined): ResponseFormat | undefined {
+  if (!format) {
+    return undefined;
+  }
+  if (format.type !== 'json_schema') {
+    throw unsupported(`the ${format.type} output format`);
+  }
+  return { type: 'json', schema: format.schema };
+}
+
+// MCP servers give the model tools the provider calls itself, outside `tools`, where such a tool is refused. The model
+// would answer without them.
 function read(raw: Record<string, unknown>): WireRequest {
   const body = raw as MessagesBody;
-  const format = body.output_config?.format ?? body.output_format;
+  if (body.mcp_servers?.length) {
+    throw unsupported('mcp_servers, whose tools the provider calls');
+  }
   return {
     request: {
       messages: readMessages(body),
@@ -198,7 +220,7 @@ function read(raw: Record<string, unknown>): WireRequest {
         toolChoice: readToolChoice(body.tool_choice),
         // Anthropic asks for at most one tool use through the tool choice.
         parallelToolCalls: body.tool_choice?.disable_parallel_tool_use ? false : undefined,
-        responseFormat: format ? { type: 'json', schema: format.schema } : undefined,
+        responseFormat: readFormat(body.output_config?.format ?? body.output_format),
       },
     },
     stream: body.stream === true,
