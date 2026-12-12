@@ -42,6 +42,14 @@ test('an escaped pipe and a pipe in a closed code span stay in their cell', () =
   assert.deepEqual(splitRow('| a \\| b | `x \\| y` |'), ['a | b', '`x | y`']);
   assert.deepEqual(splitRow('a | b'), ['a', 'b']);
   assert.deepEqual(splitRow('|'), []);
+  // An escaped backslash before the closing pipe leaves that pipe closing the row, as GitHub reads it (#239). An
+  // escaped pipe at the end of the row is still text in the last cell.
+  assert.deepEqual(splitRow('| Name | Path \\\\|'), ['Name', 'Path \\\\']);
+  assert.deepEqual(splitRow('| Name | Path \\\\\\|'), ['Name', 'Path \\\\|']);
+  assert.deepEqual(splitRow('| Name | Path \\|'), ['Name', 'Path |']);
+  const backslash = table('| Name | Path \\\\|\n| --- | --- |\n| Example | value |');
+  assert.equal(backslash.header.length, 2);
+  assert.deepEqual(backslash.rows, [[text('Example'), text('value')]]);
   // A code span nothing closes holds no pipe: the pipe after it still ends the cell.
   assert.deepEqual(table('| A | B |\n|---|---|\n| `x | y |').rows[0], [text('`x'), text('y')]);
   assert.deepEqual(splitRow('| `a | ``b | c |'), ['`a', '``b', 'c']);
@@ -49,10 +57,18 @@ test('an escaped pipe and a pipe in a closed code span stay in their cell', () =
   assert.deepEqual(splitRow('| `a | ``b | c` |'), ['`a | ``b | c`']);
 });
 
+test('a code span that ends in a backslash closes, and the pipe after it ends its cell', () => {
+  // A backslash is no escape inside a code span, so a Windows folder keeps its column, as it does in a paragraph.
+  const block = table('| Folder | Command |\n|---|---|\n| `C:\\Users\\` | `npm ci` |');
+  assert.deepEqual(block.rows[0], [[{ kind: 'code', text: 'C:\\Users\\' }], [{ kind: 'code', text: 'npm ci' }]]);
+  // An escaped backtick outside a span still opens none.
+  assert.deepEqual(splitRow('| \\`a | b` |'), ['\\`a', 'b`']);
+});
+
 test('a <br> in a table cell breaks its line, and one inside a code span stays as written', () => {
-  const [table] = answerBlocks('| Plan | Notes |\n|---|---|\n| Basic | 1 user<br>5 GB<BR/>**Email**<br />only |'
+  const block = table('| Plan | Notes |\n|---|---|\n| Basic | 1 user<br>5 GB<BR/>**Email**<br />only |'
     + '\n| Code | \x60a<br>b\x60 and c<br>d |');
-  assert.deepEqual(table.kind === 'table' && table.rows.map((row) => row[1]), [
+  assert.deepEqual(block.rows.map((row) => row[1]), [
     [
       { kind: 'text', text: '1 user' },
       { kind: 'text', text: '\n' },
