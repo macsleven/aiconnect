@@ -78,16 +78,27 @@ test('replaces the same attachments as measuring the whole request after each me
   }
 });
 
-// Measured whole after each message, this conversation of 18 MB was read again for each of its 361 messages: about
-// 1.2 s on a quiet machine. Measured once, it takes about 10 ms, and the bound leaves room for a busy one.
-test('a long conversation with photos is measured once, not once per message', () => {
+// Measured whole after each message, this conversation of 18 MB was written to JSON again for each of its 361
+// messages, 28 s on a busy machine. Measured once, each message is written once and each note that replaces one once
+// more, so the characters written stay under twice the conversation's size. A count of characters holds on a busy
+// machine, where a time bound fails.
+test('a long conversation with photos is measured once, not once per message', (t) => {
   const question = (at: number): ChatMessage => ({
     role: 'user', content: [{ type: 'text', text: `q${at}` }, image(300_000)],
   });
   const answer: ChatMessage = { role: 'assistant', content: 'answer '.repeat(200) };
   const answers = Array.from({ length: 5 }, () => answer);
   const messages = [...Array.from({ length: 60 }, (_, at) => [question(at), ...answers]).flat(), question(60)];
-  const started = performance.now();
-  withinRequestBudget(messages);
-  assert.ok(performance.now() - started < 150, `${(performance.now() - started).toFixed(0)} ms`);
+  const whole = JSON.stringify(messages).length;
+  const write = JSON.stringify;
+  let written = 0;
+  t.mock.method(JSON, 'stringify', (...args: Parameters<typeof JSON.stringify>) => {
+    const text = write(...args);
+    written += text.length;
+    return text;
+  });
+  const fitted = withinRequestBudget(messages);
+  t.mock.restoreAll();
+  assert.ok(fitted.some((message, index) => message !== messages[index]), 'the conversation is over the budget');
+  assert.ok(written < 2 * whole, `${written} characters written for a conversation of ${whole}`);
 });

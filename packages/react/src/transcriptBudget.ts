@@ -40,7 +40,11 @@ export function withinRequestBudget(messages: ChatMessage[], budget = REQUEST_BU
     if (message.role === 'user' && typeof message.content !== 'string') {
       const noted = withoutAttachments(message);
       size += messageSize(noted) - sizes[index];
-      fitted = fitted.with(index, noted);
+      // The array is copied once, at the first note, so a conversation that fits comes back as it was.
+      if (fitted === messages) {
+        fitted = messages.slice();
+      }
+      fitted[index] = noted;
     }
   }
   return fitted;
