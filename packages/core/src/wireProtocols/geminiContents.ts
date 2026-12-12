@@ -240,8 +240,9 @@ function readToolUse(body: GenerateBody): ToolUse {
 // would answer in free text and the app could not tell, so it is refused; the same enum in a JSON schema is taken.
 const ANSWER_TYPES = new Set(['text/plain', 'application/json']);
 
-function read(raw: Record<string, unknown>, url: URL): WireRequest {
-  const body = raw as GenerateBody;
+// The fields and the generation settings the wallet cannot honour, each refused with a 400 where the answer would
+// come back without what it asks.
+function refuseUntakenConfig(body: GenerateBody): void {
   // A cache Google stores holds contents the request then leaves out. The wallet stores none, so the request would
   // reach the model without them.
   if (body.cachedContent) {
@@ -263,9 +264,15 @@ function read(raw: Record<string, unknown>, url: URL): WireRequest {
   if (mimeType && !ANSWER_TYPES.has(mimeType)) {
     throw unsupported(`answers of type ${mimeType}; ask for application/json with a schema instead`);
   }
+}
+
+function read(raw: Record<string, unknown>, url: URL): WireRequest {
+  const body = raw as GenerateBody;
+  refuseUntakenConfig(body);
+  const generation = body.generationConfig ?? {};
   const { responseJsonSchema, responseSchema } = generation;
   const schema = responseJsonSchema ?? (responseSchema ? jsonSchemaOf(responseSchema) : undefined);
-  const json = mimeType === 'application/json';
+  const json = generation.responseMimeType === 'application/json';
   const { tools, toolChoice } = readToolUse(body);
   return {
     request: {

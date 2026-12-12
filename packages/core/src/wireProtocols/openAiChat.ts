@@ -226,20 +226,25 @@ function refuseToolsOutsideTools(chat: ChatBody): void {
   }
 }
 
-function read(body: Record<string, unknown>): WireRequest {
-  const chat = body as ChatBody;
+// The fields the wallet cannot honour, each refused with a 400 where the answer would come back without what it asks.
+function refuseUntakenFields(chat: ChatBody): void {
   if (chat.logprobs) {
     throw unsupported(LOGPROBS);
   }
   if ((chat.n ?? 1) > 1) {
     throw unsupported('several choices per request');
   }
-  refuseToolsOutsideTools(chat);
   // The wallet answers in text: an answer asked for in audio would come back without its audio.
   const spoken = chat.modalities?.find((modality) => modality !== 'text');
   if (spoken) {
     throw unsupported(`answers in ${spoken}; ask for text and turn it into speech on the page`);
   }
+  refuseToolsOutsideTools(chat);
+}
+
+function read(body: Record<string, unknown>): WireRequest {
+  const chat = body as ChatBody;
+  refuseUntakenFields(chat);
   const { tools, toolChoice } = readToolUse(chat);
   return {
     request: {

@@ -275,12 +275,17 @@ function refuseStoredState(body: ResponsesBody): void {
   }
 }
 
-function read(raw: Record<string, unknown>, answered: AnsweredMessages): WireRequest {
-  const body = raw as ResponsesBody;
+// The fields the wallet cannot honour, each refused with a 400 where the answer would come back without what it asks.
+function refuseUntakenFields(body: ResponsesBody): void {
   refuseStoredState(body);
   if (body.include?.includes('message.output_text.logprobs')) {
     throw unsupported(LOGPROBS);
   }
+}
+
+function read(raw: Record<string, unknown>, answered: AnsweredMessages): WireRequest {
+  const body = raw as ResponsesBody;
+  refuseUntakenFields(body);
   const { tools, toolChoice } = readToolUse(body);
   return {
     request: {
