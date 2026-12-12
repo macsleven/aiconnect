@@ -1,79 +1,21 @@
+// The AI SDKs a site already uses, each given AiConnect.fetch as its fetch: their requests reach the wallet in its chat
+// format, and the wallet's answers reach them as their provider writes them, streamed or whole, with tools and errors.
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Anthropic from '@anthropic-ai/sdk';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
-import { ApiError, GoogleGenAI, Modality, Type } from '@google/genai';
+import { ApiError, GoogleGenAI } from '@google/genai';
 import { ChatOpenAI } from '@langchain/openai';
 import { generateText, jsonSchema, Output, stepCountIs, streamText, tool } from 'ai';
 import OpenAI from 'openai';
-import type { ChatRequest, ChatResponse, ProviderSession, ToolCall } from '../types.ts';
+import type { ToolCall } from '../types.ts';
 import { WalletRequestError } from '../walletProvider.ts';
-import { createWalletFetch } from './walletFetch.ts';
+import { ANSWERING, scriptedWallet, textReply, toolReply } from './scriptedWallet.testing.ts';
 
-interface Reply {
-  texts?: string[];
-  response?: ChatResponse;
-  error?: Error;
-  // Fails once its texts streamed, as a provider that cuts an answer does.
-  failure?: Error;
-  // Keeps the answer open until the request's signal aborts.
-  hang?: boolean;
-  // Answers without naming who answers, as no wallet may.
-  unnamed?: boolean;
-}
-
-// Who answers, as the wallet names it before the first text.
-const ANSWERING = { providerName: 'Claude', model: 'claude-haiku-5-5' };
-
-const USAGE = { inputTokens: 12, outputTokens: 5, cachedInputTokens: 2 };
 const WEATHER_SCHEMA = { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] };
-
-function textReply(text: string, model = 'claude-sonnet-5-5'): Reply {
-  const middle = Math.ceil(text.length / 2);
-  return {
-    texts: [text.slice(0, middle), text.slice(middle)],
-    response: { message: { role: 'assistant', content: text }, finishReason: 'stop', model, usage: USAGE },
-  };
-}
-
-function toolReply(...toolCalls: ToolCall[]): Reply {
-  const message = { role: 'assistant' as const, content: '', toolCalls };
-  return { response: { message, finishReason: 'toolCalls', model: 'm', usage: USAGE } };
-}
-
-function hang(signal?: AbortSignal): Promise<never> {
-  return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
-}
-
-// A wallet that answers each chat with the next scripted reply and records what it was asked. Its
-// session names no model, as on Auto, where the wallet picks the account for each answer.
-function scriptedWallet(...replies: Reply[]) {
-  const requests: ChatRequest[] = [];
-  const session: ProviderSession = {
-    providerId: 'aiwallet',
-    model: '',
-    chat: async (request) => {
-      requests.push(request);
-      const reply = replies.shift()!;
-      if (reply.error) {
-        throw reply.error;
-      }
-      if (!reply.unnamed) {
-        request.onStart?.(ANSWERING);
-      }
-      reply.texts?.forEach((text) => request.onText?.(text));
-      if (reply.failure) {
-        throw reply.failure;
-      }
-      return reply.hang ? hang(request.signal) : reply.response!;
-    },
-  };
-  const connected = { status: 'connected' as const, providerName: 'Claude', session };
-  return { requests, fetch: createWalletFetch(async () => connected) };
-}
-
 const weatherCall: ToolCall = { id: 'call_1', name: 'weather', arguments: { city: 'Paris' } };
 
 test('the OpenAI SDK streams chat completions with the usage it asks for', async () => {
@@ -466,71 +408,6 @@ test('Google Gen AI sends a PDF inline', async () => {
   assert.deepEqual(wallet.requests[0].messages[0], { role: 'user', content: [pdfPart('attachment')] });
 });
 
-test('Google Gen AI gets a 400 for an enum answer, and the wallet is asked nothing', async () => {
-  const wallet = scriptedWallet(textReply('This review sounds positive!'));
-  const client = new GoogleGenAI({ apiKey: 'aiwallet', httpOptions: { fetch: wallet.fetch } });
-  const config = {
-    responseMimeType: 'text/x.enum', responseSchema: { type: Type.STRING, enum: ['positive', 'negative', 'neutral'] },
-  };
-  await assert.rejects(
-    client.models.generateContent({ model: 'x', contents: 'Is "Loved it" positive, negative or neutral?', config }),
-    (error: { status?: number }) => error.status === 400,
-  );
-  assert.equal(wallet.requests.length, 0);
-});
-
-test('a file given by id or of another type is refused', async () => {
-  const client = new OpenAI({ apiKey: 'aiwallet', fetch: scriptedWallet().fetch, maxRetries: 0 });
-  await assert.rejects(client.chat.completions.create({
-    model: 'x', messages: [{ role: 'user', content: [{ type: 'file', file: { file_id: 'file-1' } }] }],
-  }), OpenAI.BadRequestError);
-  await assert.rejects(client.chat.completions.create({
-    model: 'x',
-    messages: [{
-      role: 'user',
-      content: [{ type: 'file', file: { filename: 'a.zip', file_data: 'data:application/zip;base64,UEs' } }],
-    }],
-  }), OpenAI.BadRequestError);
-});
-
-test('null tool_choice is ignored and unsupported object tool_choice returns 400', async () => {
-  const wallet = scriptedWallet(textReply('Chat ok'), textReply('Responses ok'), textReply('Named ok'));
-  const chatRes = await wallet.fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'x', messages: [{ role: 'user', content: 'Hi' }], tool_choice: null }),
-  });
-  assert.equal(chatRes.status, 200);
-  assert.equal(wallet.requests[0].options?.toolChoice, undefined);
-
-  const responsesRes = await wallet.fetch('https://api.openai.com/v1/responses', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: 'x', input: 'Hi', tool_choice: null }),
-  });
-  assert.equal(responsesRes.status, 200);
-  assert.equal(wallet.requests[1].options?.toolChoice, undefined);
-
-  const client = new OpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });
-  await client.chat.completions.create({
-    model: 'x',
-    messages: [{ role: 'user', content: 'Hi' }],
-    tool_choice: { type: 'function', function: { name: 'weather' } },
-  });
-  assert.deepEqual(wallet.requests[2].options?.toolChoice, { name: 'weather' });
-
-  const badChoice = await wallet.fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: 'x',
-      messages: [{ role: 'user', content: 'Hi' }],
-      tool_choice: { type: 'allowed_tools' },
-    }),
-  });
-  assert.equal(badChoice.status, 400);
-});
-
 test('allowed_tools offers the model only the functions it names', async () => {
   const wallet = scriptedWallet(textReply('Several'), textReply('One'), textReply('Responses'));
   const parameters = { type: 'object', properties: {} };
@@ -587,29 +464,4 @@ test('allowed_tools offers the model only the functions it names', async () => {
   });
   assert.deepEqual(wallet.requests[2].tools?.map((tool) => tool.name), ['search_books', 'reserve_book']);
   assert.equal(wallet.requests[2].options?.toolChoice, 'required');
-});
-
-test('the OpenAI SDK gets a 400 for an answer in audio, and the wallet is asked nothing', async () => {
-  const wallet = scriptedWallet();
-  const client = new OpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });
-  await assert.rejects(client.chat.completions.create({
-    model: 'x',
-    modalities: ['text', 'audio'],
-    audio: { voice: 'alloy', format: 'wav' },
-    messages: [{ role: 'user', content: 'Read me the blurb' }],
-  }), (error) => error instanceof OpenAI.BadRequestError && /answers in audio/.test(error.message));
-  assert.equal(wallet.requests.length, 0);
-});
-
-test('Google Gen AI gets a 400 for an image or audio answer, and the wallet is asked nothing', async () => {
-  const wallet = scriptedWallet();
-  const client = new GoogleGenAI({ apiKey: 'aiwallet', httpOptions: { fetch: wallet.fetch } });
-  for (const modality of [Modality.IMAGE, Modality.AUDIO]) {
-    await assert.rejects(client.models.generateContent({
-      model: 'gemini-anything',
-      contents: 'Show me the cover',
-      config: { responseModalities: [modality] },
-    }), (error) => error instanceof ApiError && error.status === 400);
-  }
-  assert.equal(wallet.requests.length, 0);
 });
