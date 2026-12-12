@@ -59,3 +59,13 @@ test('a heading line of 16,000 characters of spaces or hashes is read in a few m
     assert.ok(time < 20, `${JSON.stringify(line.slice(0, 8))}: ${time.toFixed(2)} ms per reading`);
   }
 });
+
+// A list item's marker and the indentation of the lines under it are read once from the start of the line.
+test('a list line of 16,000 characters of spaces is read in a few milliseconds', () => {
+  const spaces = ' '.repeat(16_000);
+  const texts = [`- a\n\n${spaces}x`, `1.${spaces}a`, `- a\n${spaces}`, `10. a\n${'b '.repeat(8_000)}`, `-${spaces}`];
+  for (const text of texts) {
+    const time = readTime(text);
+    assert.ok(time < 20, `${JSON.stringify(text.slice(0, 8))}: ${time.toFixed(2)} ms per reading`);
+  }
+});

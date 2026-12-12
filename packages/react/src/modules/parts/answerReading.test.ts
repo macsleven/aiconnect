@@ -28,6 +28,9 @@ const ANSWERS = [
     + '\\# no heading\n- \\- item ***x** y*\n| \\| A | B \\\\|\n|---|---|\n| **a *b* c** | \\* |',
   // Headings whose closing run of hashes arrives piece by piece.
   '## Shipping ##\n# Returns #####  \n### C# tips ###\n## ##\nText\n## Issue #42\n### Rule \\###',
+  // Lines under list items, right under them or after a blank line, indented to the item's words or not.
+  '1. **Preheat**\n   Set the oven to 200°C.\n\n2. **Bake**\nBake for 20 minutes.\n\n   Then rest.\n\n  Not in it\n'
+    + '- a\n\n  b\n\n\n  c\n10. d\n\n    e\n\n   f\n- g\n\th\nEnd',
 ];
 
 function freeze(value: unknown): void {
