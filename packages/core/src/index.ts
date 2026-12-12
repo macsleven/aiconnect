@@ -36,6 +36,10 @@ export { finalAnswer, runConversation } from './toolLoop.ts';
 export { TOOL_IMAGE_LIMITS, toolResultsForModel, toolResultStandIn } from './toolResults.ts';
 export type { ConversationHooks, ConversationOptions } from './toolLoop.ts';
 export type * from './types.ts';
+export { browserModelContext, registerWebMcpTools } from './webMcp.ts';
+export type {
+  ModelContextLike, UnregisterWebMcpTools, WebMcpOptions, WebMcpResult, WebMcpTool,
+} from './webMcp.ts';
 export { WalletRequestError } from './walletProvider.ts';
 export { WALLET_FAILURE_CODES, failureCodeOf, isFailureCode, refusalCodeOf } from './failures.ts';
 export type { WalletFailureCode } from './failures.ts';
