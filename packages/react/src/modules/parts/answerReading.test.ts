@@ -20,6 +20,11 @@ const ANSWERS = [
   'a\n\n\n\n- b\n\n\n• c\n\n1) d\n   ```\n   e\n   ```\n2) f\n***\n_ _ _\nlast',
   // A delimiter row that stops being one as it grows gives its header line back to the paragraph two lines up.
   'Intro\n| A |\n|---|x\nafter\nIntro\n| A |\n|---|---|\nnext\n> a\n> | B |\n> | - |-\nend',
+  // Escapes and nested emphasis, whose marks close only once their last asterisk arrives.
+  '**5 \\* 3 = 15** and \\*not italic\\* in *a **b** c*\n**I\'d pick *Piranesi* tonight**, file\\_name\n'
+    + '\\# no heading\n- \\- item ***x** y*\n| \\| A | B \\\\|\n|---|---|\n| **a *b* c** | \\* |',
+  // Headings whose closing run of hashes arrives piece by piece.
+  '## Shipping ##\n# Returns #####  \n### C# tips ###\n## ##\nText\n## Issue #42\n### Rule \\###',
 ];
 
 function freeze(value: unknown): void {
