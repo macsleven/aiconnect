@@ -67,6 +67,12 @@ test('a heading loses its closing run of #, and keeps a # that is part of its wo
     [{ kind: 'text', text: 'C# tips' }],
     [{ kind: 'text', text: 'Issue #42' }],
   ]);
+  assert.deepEqual(headings('##   Returns   ##   \n\n## a ## b ##\n\n## ##\n\n### Rule \\###'), [
+    [{ kind: 'text', text: 'Returns' }],
+    [{ kind: 'text', text: 'a ## b' }],
+    [],
+    [{ kind: 'text', text: 'Rule ' }, { kind: 'text', text: '#' }, { kind: 'text', text: '##' }],
+  ]);
 });
 
 test('a line of three dashes, asterisks or underscores or more is a divider', () => {

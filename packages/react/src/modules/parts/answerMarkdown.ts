@@ -38,9 +38,7 @@ export type AnswerBlock =
 
 const BULLET = /^\s*[-*•]\s+(.*)$/;
 const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
-// A heading's closing run of `#` after a space is not part of its text, as in CommonMark: `## Shipping ##` reads
-// `Shipping`, while `### C# tips` and `## Issue #42` keep theirs.
-const HEADING = /^\s*#{1,6}\s+(.*?)(?:\s+#+)?\s*$/;
+const HEADING = /^\s*#{1,6}\s+(.*)$/;
 // A divider, as CommonMark reads one (a thematic break): three or more of the same mark, with spaces between
 // them or not, indented by three spaces at most. It is read before a list item, since `* * *` and `- - -`
 // start as bullets.
@@ -59,6 +57,20 @@ const QUOTE = /^ {0,3}>/;
 const TABLE_ROW = /^ {0,3}\|/;
 const QUOTE_MARK = /^ {0,3}> ?/;
 const QUOTE_DEPTH = 4;
+
+// A heading's words without their closing run of `#` after a space, as in CommonMark: `## Shipping ##` reads
+// `Shipping`, while `### C# tips` and `## Issue #42` keep theirs. The run is read back from the end of the line,
+// once: a pattern with an optional closing run after a lazy text, `(.*?)(?:\s+#+)?\s*$`, tried every split of a
+// run of spaces and took 6 to 10 s on a heading line of 16,000 spaces, which a streaming answer reads again at
+// every piece.
+function withoutClosingHashes(text: string): string {
+  const words = text.trimEnd();
+  let end = words.length;
+  while (end > 0 && words[end - 1] === '#') {
+    end -= 1;
+  }
+  return end === 0 || words[end - 1] === ' ' || words[end - 1] === '\t' ? words.slice(0, end).trimEnd() : words;
+}
 
 interface ListItemLine {
   ordered: boolean;
@@ -115,7 +127,7 @@ function addLine(blocks: AnswerBlock[], line: string, afterBlank: boolean): void
   }
   const heading = HEADING.exec(line);
   if (heading) {
-    blocks.push({ kind: 'heading', runs: inlineRuns(heading[1]) });
+    blocks.push({ kind: 'heading', runs: inlineRuns(withoutClosingHashes(heading[1])) });
     return;
   }
   if (inParagraph) {
