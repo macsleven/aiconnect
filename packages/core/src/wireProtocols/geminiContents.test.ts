@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { WalletRequestError } from '../walletProvider.ts';
 import { geminiContents } from './geminiContents.ts';
 
 const URL_GENERATE = new URL('https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent');
@@ -89,6 +90,31 @@ test('an allowed function name the request does not declare is refused with a 40
   }
 });
 
+test('an enum answer is refused with a 400, since the model would answer in free text without its schema', () => {
+  const generationConfig = (responseMimeType?: string) => ({
+    responseMimeType, responseSchema: { type: 'STRING', enum: ['positive', 'negative', 'neutral'] },
+  });
+  const read = (mimeType?: string) => geminiContents.read(
+    { contents: QUESTION, generationConfig: generationConfig(mimeType) }, URL_GENERATE,
+  ).request.options?.responseFormat;
+  assert.throws(() => read('text/x.enum'), {
+    status: 400,
+    message: 'AI Wallet does not take answers of type text/x.enum; ask for application/json with a schema instead',
+  });
+  assert.deepEqual(read('application/json'), {
+    type: 'json', schema: { type: 'string', enum: ['positive', 'negative', 'neutral'] },
+  });
+  assert.equal(read('text/plain'), undefined);
+});
+
+test('a cache stored by Google is refused, since the model would answer without its contents', () => {
+  const cached = { contents: QUESTION, cachedContent: 'cachedContents/abc' };
+  assert.throws(() => geminiContents.read(cached, URL_GENERATE), {
+    status: 400,
+    message: 'AI Wallet does not take cachedContent: send the cached contents in the request, AI Wallet keeps no cache',
+  });
+});
+
 test('a function response carries the images of its parts after its response, and refuses a file there', () => {
   const contents = [
     ...QUESTION,
@@ -124,4 +150,15 @@ test('an image or audio answer is refused with a 400, since the wallet answers i
   const generationConfig = { responseModalities: ['TEXT'] };
   const read = geminiContents.read({ contents: QUESTION, generationConfig }, URL_GENERATE).request;
   assert.deepEqual(read.messages, [{ role: 'user', content: 'Find me a book' }]);
+});
+
+test('an error has Google\'s shape and status, and a stream reports it as an event of the same shape', () => {
+  const error = new WalletRequestError('Overloaded', 503);
+  const shape = { error: { code: 503, message: 'Overloaded', status: 'UNAVAILABLE' } };
+  assert.deepEqual(geminiContents.error(error), shape);
+  assert.deepEqual(geminiContents.streamError?.(error), { data: shape });
+  const unknown = new WalletRequestError('The answer stopped', 502);
+  assert.deepEqual(geminiContents.streamError?.(unknown), {
+    data: { error: { code: 502, message: 'The answer stopped', status: 'INTERNAL' } },
+  });
 });

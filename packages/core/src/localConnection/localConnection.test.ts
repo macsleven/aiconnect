@@ -5,8 +5,8 @@ import type { ChatEvent } from '../walletProvider.ts';
 import {
   createPageKeys, deriveFrameKey, fromBase64url, openFrame, sealFrame, toBase64url,
 } from './frameCipher.ts';
-import { LOCAL_PORTS } from './localChannel.ts';
-import { LocalConnection } from './localConnection.ts';
+import { LOCAL_PORTS } from './localPorts.ts';
+import { LocalConnection, localConnection } from './localConnection.ts';
 import { SESSION_LIFETIME_MS } from './localSession.ts';
 
 const PAGE = 'https://shop.example/books?q=sea&lang=fr#top';
@@ -128,6 +128,28 @@ async function handedOver(now?: () => number) {
   context.app.handedOver(await context.connection.handOver(PAGE));
   return context;
 }
+
+test('a second Use TensorPass before the app connects reuses the session, and a later tap starts another', async () => {
+  const { app, connection } = setup();
+  const [first, second] = await Promise.all([connection.handOver(PAGE), connection.handOver(PAGE)]);
+  assert.equal(second, first);
+  assert.equal(await connection.handOver(PAGE), first);
+  app.handedOver(first);
+  await connection.connect();
+  const third = await connection.handOver(PAGE);
+  assert.notEqual(third, first);
+  assert.match(third, INTENT);
+});
+
+test('a session no app greeted is not handed again: the next Use TensorPass starts another', async () => {
+  const { app, connection } = setup();
+  app.plays = {};
+  const first = await connection.handOver(PAGE);
+  assert.equal(await connection.connect(), null);
+  const second = await connection.handOver(PAGE);
+  assert.notEqual(second, first);
+  assert.match(second, INTENT);
+});
 
 test('Use TensorPass makes the tab\'s session and the intent address of the app, with no fallback', async () => {
   const { connection, storage } = setup();
@@ -307,4 +329,17 @@ test('a tab Chrome froze drops its socket, opens none while frozen, and connects
   assert.equal(await announced, connection.provider);
   assert.equal(app.sockets.length, 2);
   assert.equal(app.socket.closed, false);
+});
+
+test('a page whose browser blocks storage holds no connection', (t) => {
+  // Chrome with the site's cookies blocked, and a sandboxed iframe, throw as the page reads its storage.
+  const page = Object.assign(new EventTarget(), { crypto: globalThis.crypto, navigator: {} });
+  Object.defineProperty(page, 'sessionStorage', {
+    get: () => {
+      throw new DOMException('Access is denied for this document.', 'SecurityError');
+    },
+  });
+  Object.defineProperty(globalThis, 'window', { value: page, configurable: true, writable: true });
+  t.after(() => delete (globalThis as Record<string, unknown>).window);
+  assert.equal(localConnection(), null);
 });
