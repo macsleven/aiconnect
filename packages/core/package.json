@@ -49,6 +49,10 @@
     "./local-connection": {
       "types": "./dist/localConnection/localPorts.d.ts",
       "default": "./dist/localConnection/localPorts.js"
+    },
+    "./server": {
+      "types": "./dist/server/approvalToken.d.ts",
+      "default": "./dist/server/approvalToken.js"
     }
   },
   "bin": {
@@ -61,7 +65,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "node ../../scripts/rm.mjs dist tsconfig.tsbuildinfo tsconfig.cli.tsbuildinfo && tsc -b tsconfig.json tsconfig.cli.json"
+    "build": "node ../../scripts/rm.mjs dist tsconfig.tsbuildinfo tsconfig.cli.tsbuildinfo tsconfig.server.tsbuildinfo && tsc -b tsconfig.json tsconfig.cli.json"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

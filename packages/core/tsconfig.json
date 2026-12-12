@@ -2,5 +2,6 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist" },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/cli"]
+  "exclude": ["src/**/*.test.ts", "src/cli", "src/server"],
+  "references": [{ "path": "./tsconfig.server.json" }]
 }

@@ -33,6 +33,11 @@ try {
     await import('@tensorpass/aiconnect/callback');
     const { LOCAL_CONNECT_SOURCES, LOCAL_PORTS } = await import('@tensorpass/aiconnect/local-connection');
     assert.deepEqual(LOCAL_CONNECT_SOURCES, LOCAL_PORTS.map((port) => 'ws://127.0.0.1:' + port));
+    const { issueApprovalToken, memoryReplayStore, verifyApprovalToken } = await import('@tensorpass/aiconnect/server');
+    const key = 'k'.repeat(32);
+    const call = { tool: 'refund_order', arguments: { order: 'A-1' }, visitor: 'user-1' };
+    const token = issueApprovalToken(call, { key });
+    assert.deepEqual(await verifyApprovalToken(token, call, { key, store: memoryReplayStore() }), { ok: true });
     await import('@tensorpass/aiconnect-design/brand-mark');
     await import('@tensorpass/aiconnect-react/launcher');
     const html = renderToString(createElement(AiConnectProvider, { client: new AiConnect() },
