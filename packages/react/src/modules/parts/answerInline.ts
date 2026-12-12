@@ -3,9 +3,9 @@
 // the stream has not closed yet stays plain text until its closing half arrives. An image is never drawn, since it
 // would load by itself: its description stays as text. A bare web address becomes a link labelled with its host
 // and path, and a link inside bold or italic text stays a link. A link's words show their bold, italic and code,
-// and a link or an address inside them stays text. An address in angle brackets is a link without its brackets.
-// A backslash before punctuation shows the punctuation alone. The blocks these runs make up are read in
-// answerMarkdown.ts.
+// and a link or an address inside them stays text. An address in angle brackets is a link without its brackets,
+// and a `<br>` breaks the line. A backslash before punctuation shows the punctuation alone. The blocks these runs
+// make up are read in answerMarkdown.ts.
 
 import { leadsToSitePage } from '@tensorpass/aiconnect';
 
@@ -93,6 +93,11 @@ function addressLabel(href: string): string {
 // shown. An autolink to any other scheme stays as it is written, and so does `<mailto:>`, which has no address
 // to show and would draw an empty link.
 const AUTOLINK = /<((?:https?|mailto):[^\s<>]+)>/iy;
+// A `<br>` breaks the line where it stands, as GitHub draws it, and is the one HTML tag read: a table's row is one
+// line of Markdown, so models write it where a cell holds two lines, as in `1 user<br>5 GB`. It is a mark of the
+// line, read where it starts, so the code spans and escapes before it are read first, bold words and a link's
+// words hold it, and a line of any length is read once. Any other tag stays text.
+const LINE_BREAK = /<br\s*\/?>/iy;
 
 function autolinkRun(address: string): InlineRun | null {
   if (!URL.canParse(address)) {
@@ -191,6 +196,16 @@ function delimitedAt({ text, inLink }: LineReading, at: number): Mark | null {
   return em ? { end: at + em[0].length, run: { kind: 'em', runs: readRuns(em[1], inLink) } } : null;
 }
 
+// A line break or an autolink from the `<` at `at`. A link's words hold a line break and no autolink.
+function angledAt({ text, inLink }: LineReading, at: number): Mark | null {
+  if (matchAt(LINE_BREAK, text, at)) {
+    return { end: LINE_BREAK.lastIndex, run: { kind: 'text', text: '\n' } };
+  }
+  const autolink = inLink ? null : matchAt(AUTOLINK, text, at);
+  const run = autolink ? autolinkRun(autolink[1]) : null;
+  return autolink && run ? { end: at + autolink[0].length, run } : null;
+}
+
 function markAt(reading: LineReading, at: number): Mark | null {
   const { text, inLink } = reading;
   if (text[at] === '\\') {
@@ -206,13 +221,11 @@ function markAt(reading: LineReading, at: number): Mark | null {
   if (text[at] === '*' || text[at] === '\x60') {
     return delimitedAt(reading, at);
   }
+  if (text[at] === '<') {
+    return angledAt(reading, at);
+  }
   if (inLink) {
     return null;
-  }
-  if (text[at] === '<') {
-    const autolink = matchAt(AUTOLINK, text, at);
-    const run = autolink ? autolinkRun(autolink[1]) : null;
-    return autolink && run ? { end: at + autolink[0].length, run } : null;
   }
   const address = matchAt(ADDRESS, text, at);
   return address ? { end: at + address[0].length, run: addressRun(address[1]) } : null;

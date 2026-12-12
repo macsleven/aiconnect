@@ -49,6 +49,28 @@ test('an escaped pipe and a pipe in a closed code span stay in their cell', () =
   assert.deepEqual(splitRow('| `a | ``b | c` |'), ['`a | ``b | c`']);
 });
 
+test('a <br> in a table cell breaks its line, and one inside a code span stays as written', () => {
+  const [table] = answerBlocks('| Plan | Notes |\n|---|---|\n| Basic | 1 user<br>5 GB<BR/>**Email**<br />only |'
+    + '\n| Code | \x60a<br>b\x60 and c<br>d |');
+  assert.deepEqual(table.kind === 'table' && table.rows.map((row) => row[1]), [
+    [
+      { kind: 'text', text: '1 user' },
+      { kind: 'text', text: '\n' },
+      { kind: 'text', text: '5 GB' },
+      { kind: 'text', text: '\n' },
+      { kind: 'strong', runs: [{ kind: 'text', text: 'Email' }] },
+      { kind: 'text', text: '\n' },
+      { kind: 'text', text: 'only' },
+    ],
+    [
+      { kind: 'code', text: 'a<br>b' },
+      { kind: 'text', text: ' and c' },
+      { kind: 'text', text: '\n' },
+      { kind: 'text', text: 'd' },
+    ],
+  ]);
+});
+
 test('a table needs a delimiter row of as many cells, and CRLF line ends read as LF', () => {
   assert.deepEqual(answerBlocks('| A | B |\n|---|\n| 1 | 2 |').map((block) => block.kind), ['paragraph']);
   assert.deepEqual(answerBlocks('| A |\n| - |\n| 1 |').map((block) => block.kind), ['table']);

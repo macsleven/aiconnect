@@ -24,7 +24,7 @@ test('a line of 16,000 characters of marks that never close is read once', () =>
   const units = [
     '[', '![', '[a](', '![a](', '[a](x', '![a](x', '[a](<', '[a](x((', '[a](x "', '**a', '*a', '**a *b* ', '**a*b',
     '*a **b** ', '*a **b', '**a * ', '*a * ', '**a\\*', '*a\\*', '**a \\* *b\\* ', '<', '<https://a', '<mailto:a',
-    '<https://a.com/x> ', '[<https://a.com>',
+    '<https://a.com/x> ', '[<https://a.com>', '<br>', '<br ', '**a<br>', '[a<br>', '\x60<br> ',
   ];
   for (const unit of units) {
     const time = readTime(unit.repeat(Math.ceil(16_000 / unit.length)));
@@ -35,7 +35,10 @@ test('a line of 16,000 characters of marks that never close is read once', () =>
 // Each line is read a bounded number of times, whatever it holds.
 test('lines of 16,000 characters of pipes, backticks and marks are read in a few milliseconds', () => {
   const header = '| a | b |\n|---|---|\n';
-  const attacks = ['|', '\x60', '\x60|', '|\x60', '\\|', ' | ', '| \x60a ', '>', '> ', '> > ', '|-', '\x60\x60|\x60'];
+  const attacks = [
+    '|', '\x60', '\x60|', '|\x60', '\\|', ' | ', '| \x60a ', '>', '> ', '> > ', '|-', '\x60\x60|\x60', '\x60<br> ',
+    '<br>|',
+  ];
   for (const unit of attacks) {
     const line = unit.repeat(Math.ceil(16_000 / unit.length));
     for (const source of [header + line, line + '\n' + header, `${header}| ${line}\n${line}`, line]) {

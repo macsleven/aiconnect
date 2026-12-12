@@ -131,6 +131,26 @@ test('the address of an autolink the module draws is the one the answer guard re
   assert.equal(validateAnswer(answer).ok, false);
 });
 
+test('a <br> breaks the line inside bold words and a link\'s words, and any other tag stays text', () => {
+  const lineBreak: InlineRun = { kind: 'text', text: '\n' };
+  assert.deepEqual(inlineRuns('**1 user<br>5 GB** and [a<BR/>b](https://a.com)'), [
+    { kind: 'strong', runs: [{ kind: 'text', text: '1 user' }, lineBreak, { kind: 'text', text: '5 GB' }] },
+    { kind: 'text', text: ' and ' },
+    { kind: 'link', runs: [{ kind: 'text', text: 'a' }, lineBreak, { kind: 'text', text: 'b' }], href: 'https://a.com' },
+  ]);
+  // An escaped bracket and an escaped backtick are read before the tag, as a code span is.
+  assert.deepEqual(inlineRuns('x\\<br>y'), [
+    { kind: 'text', text: 'x' }, { kind: 'text', text: '<' }, { kind: 'text', text: 'br>y' },
+  ]);
+  assert.deepEqual(inlineRuns('\\\x60x<br />y \x60a<br>b\x60'), [
+    { kind: 'text', text: '\x60' }, { kind: 'text', text: 'x' }, lineBreak, { kind: 'text', text: 'y ' },
+    { kind: 'code', text: 'a<br>b' },
+  ]);
+  for (const text of ['<br onclick=x>', '<b>bold</b>', '<script>alert(1)</script>', '<img src=x>', '<brr>', '<br']) {
+    assert.ok(inlineRuns(text).every((run) => run.kind === 'text' && run.text !== '\n'), text);
+  }
+});
+
 test('a long address is cut in its label and kept whole in its link', () => {
   const href = 'https://example.com/sales/2026/modern-and-contemporary-art/lot-118?ref=chat';
   const [run] = inlineRuns(href);

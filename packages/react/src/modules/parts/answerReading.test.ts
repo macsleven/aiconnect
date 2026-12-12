@@ -31,6 +31,9 @@ const ANSWERS = [
   // Autolinks whose closing bracket arrives last, next to marks, in a link's words and in a table.
   'See <https://example.com/menu>, <mailto:help@example.com> or <mailto:>.\n**<https://a.com/x*y>** [<https://b.com>](/p)\n'
     + '| <https://c.com/a|b> | \x60<https://d.com>\x60 |\n|---|---|\n| <https://e.com/(x)> | <javascript:x> |',
+  // Line breaks written as <br>, whose tag arrives a character at a time, in cells, bold words, links and lines.
+  '| Plan | Notes |\n|---|---|\n| Basic | **1 user<br>5 GB** |\n| Code | \x60a<br>b\x60 [c<BR/>d](https://a.com) |\n'
+    + 'Open<br />daily\n- a<br>b\n## Menu<br>today\nx\\<br>y <b>no</b>',
 ];
 
 function freeze(value: unknown): void {

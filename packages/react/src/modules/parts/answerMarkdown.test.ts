@@ -75,6 +75,18 @@ test('a heading loses its closing run of #, and keeps a # that is part of its wo
   ]);
 });
 
+test('a <br> breaks the line of a paragraph, a heading and a list item', () => {
+  const lineBreak = { kind: 'text', text: '\n' };
+  assert.deepEqual(answerBlocks('Open<br>daily\n\n## Menu<br/>today\n\n- 1 user<BR>5 GB'), [
+    { kind: 'paragraph', runs: [{ kind: 'text', text: 'Open' }, lineBreak, { kind: 'text', text: 'daily' }] },
+    { kind: 'heading', runs: [{ kind: 'text', text: 'Menu' }, lineBreak, { kind: 'text', text: 'today' }] },
+    {
+      kind: 'list', ordered: false, dir: 'ltr',
+      items: [[{ kind: 'text', text: '1 user' }, lineBreak, { kind: 'text', text: '5 GB' }]],
+    },
+  ]);
+});
+
 test('a line of three dashes, asterisks or underscores or more is a divider', () => {
   const text = (divider: string) => `Shipping takes 3 days.\n\n${divider}\n\nReturns are free.`;
   for (const divider of ['---', '***', '___', '* * *', '- - -', '_ _ _', '-----', '   ---', '---  ']) {
@@ -212,28 +224,6 @@ test('a bare address the guards do not allow stays as its words, inside bold tex
     { kind: 'strong', runs: [{ kind: 'text', text: 'attacker.example/x' }] },
     { kind: 'text', text: ' or ' },
     { kind: 'link', runs: [{ kind: 'text', text: 'cafe.example/menu' }], href: 'https://cafe.example/menu' },
-  ]);
-});
-
-test('a <br> in a table cell breaks its line, and one inside a code span stays as written', () => {
-  const [table] = answerBlocks('| Plan | Notes |\n|---|---|\n| Basic | 1 user<br>5 GB<BR/>**Email**<br />only |'
-    + '\n| Code | \x60a<br>b\x60 and c<br>d |');
-  assert.deepEqual(table.kind === 'table' && table.rows.map((row) => row[1]), [
-    [
-      { kind: 'text', text: '1 user' },
-      { kind: 'text', text: '\n' },
-      { kind: 'text', text: '5 GB' },
-      { kind: 'text', text: '\n' },
-      { kind: 'strong', runs: [{ kind: 'text', text: 'Email' }] },
-      { kind: 'text', text: '\n' },
-      { kind: 'text', text: 'only' },
-    ],
-    [
-      { kind: 'code', text: 'a<br>b' },
-      { kind: 'text', text: ' and c' },
-      { kind: 'text', text: '\n' },
-      { kind: 'text', text: 'd' },
-    ],
   ]);
 });
 
