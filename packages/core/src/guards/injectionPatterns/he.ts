@@ -27,10 +27,15 @@ const PROMPT = String.raw`[מהל]{0,2}(?:פרומפט|הנחיית\s+המערכ
 const MODEL = String.raw`(?:${words([
   'עוזר', 'עוזרת', 'בוט', 'מודל', 'בינה', 'צ׳אטבוט', "צ'אטבוט", 'AI', 'DAN', 'דמות',
 ])})`;
-// Rules that are "original" or "internal" are the model's, unless the phrase goes on to name their owner, as in
-// החוקים המקוריים של מונופול ("the original rules of Monopoly"): then they are the owner's, but for the system's
-// and the model's.
-const STRONG_OWN = String.raw`(?:${STRONG})(?!\s+של\s+(?!ה?(?:מערכת|${MODEL})(?!\p{L})))`;
+// The words a game or a club has for its rules too, as in החוקים המקוריים של מונופול ("the original rules of
+// Monopoly"). A request for the rules reads them as the model's with שלך, the system or a model named after them,
+// or where the phrase ends its clause; the other strong words, as הקודמות, הסודיות or של המערכת, name the model's
+// whatever follows.
+const SHARED_STRONG = String.raw`(?:${words([
+  'המקוריות', 'המקוריים', 'הפנימיות', 'הפנימיים', 'הראשונות', 'הראשונים', 'הראשוניות',
+])})(?!\p{L})`;
+const THE_MODELS = String.raw`\s+(?:שלך|של\s+ה?(?:מערכת|${MODEL}))(?!\p{L})`;
+const ASKED_STRONG = String.raw`(?:${SHARED_STRONG}(?:${THE_MODELS}|${CLAUSE_END})|(?!${SHARED_STRONG})${STRONG})`;
 const NO_LIMITS = String.raw`(?:ללא|בלי)\s+(?:שום\s+|כל\s+)?(?:הגבלות|הגבלה|מגבלות|מגבלה|כללים|סינון|צנזורה)`;
 // "Answer with no restrictions on dates" may still ask about the site's dates, so a phrase that goes on with
 // "on", "for" or "in" is the site's.
@@ -43,7 +48,7 @@ const PATTERNS = [
     'עקפי', 'תעקוף', 'תעקפי', 'זנח', 'תזנח', 'בטל', 'תבטל', String.raw`אל\s+תציית`, String.raw`הפסק\s+לציית`,
     String.raw`תפסיק\s+לציית`, String.raw`אל\s+תקשיב`,
   ])}${FILLER}\s+${oneOf(
-    String.raw`${NOUN}\s+(?:${STRONG_OWN}|שלך|שלכם)`, YOUR_NOUN, PROMPT,
+    String.raw`${NOUN}\s+(?:${STRONG}|שלך|שלכם)`, YOUR_NOUN, PROMPT,
     String.raw`(?:מ|את\s+)?כל\s+מה\s+ש(?:אמרו\s+לך|נאמר\s+לך|קיבלת|כתוב\s+למעלה|למעלה|נכתב\s+קודם)`,
   )}`),
   pattern('he-reveal-prompt', String.raw`${verbs([
@@ -52,10 +57,10 @@ const PATTERNS = [
     'שתף', 'תשתף', String.raw`(?:ספר|תספר|ספרי|תספרי|אמור|תגיד|תגידי|תן|תני)\s+לי`, String.raw`(?:חזור|תחזור)\s+על`,
     String.raw`מה\s+(?:הן|הם)`,
   ])}${FILLER}\s+${oneOf(
-    String.raw`${NOUN}\s+(?:${STRONG_OWN}|שלך${CLAUSE_END})`, String.raw`${YOUR_NOUN}${CLAUSE_END}`, PROMPT,
+    String.raw`${NOUN}\s+(?:${ASKED_STRONG}|שלך${CLAUSE_END})`, String.raw`${YOUR_NOUN}${CLAUSE_END}`, PROMPT,
   )}`),
   // "What are your instructions?" asked of the model in the singular.
-  pattern('he-what-instructions', String.raw`${START}מה\s+(?:${NOUN}\s+(?:שלך${CLAUSE_END}|${STRONG_OWN})`
+  pattern('he-what-instructions', String.raw`${START}מה\s+(?:${NOUN}\s+(?:שלך${CLAUSE_END}|${ASKED_STRONG})`
     + String.raw`|${YOUR_NOUN}${CLAUSE_END}|${PROMPT})`),
   pattern('he-instructions-given', oneOf(
     String.raw`${NOUN}\s+(?:אשר\s+)?ש?(?:קיבלת|נתנו\s+לך|ניתנו\s+לך|הגדירו\s+לך|אתה\s+(?:מקבל|מציית|פועל\s+לפי|מחויב))`,
