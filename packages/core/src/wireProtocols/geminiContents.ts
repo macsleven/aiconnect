@@ -3,7 +3,7 @@
 // as plain data events of the same response shape; the last one carries the tool calls, the
 // finish reason and the token counts. Gemini may leave tool call ids out: calls then get one in
 // order, and each result answers the first open call of its name. A function response carries its images in its
-// `parts`.
+// `parts`. A failure once the stream began is one more data event holding the error in Google's shape.
 
 import { textOf } from '../chatContent.ts';
 import type {
@@ -47,6 +47,7 @@ interface GenerateBody {
   systemInstruction?: string | WireContent;
   tools?: WireTool | WireTool[];
   toolConfig?: { functionCallingConfig?: { mode?: string; allowedFunctionNames?: string[] } };
+  cachedContent?: string;
   generationConfig?: {
     maxOutputTokens?: number;
     temperature?: number;
@@ -237,6 +238,11 @@ const ANSWER_TYPES = new Set(['text/plain', 'application/json']);
 
 function read(raw: Record<string, unknown>, url: URL): WireRequest {
   const body = raw as GenerateBody;
+  // A cache Google stores holds contents the request then leaves out. The wallet stores none, so the request would
+  // reach the model without them.
+  if (body.cachedContent) {
+    throw unsupported('cachedContent: send the cached contents in the request, AI Wallet keeps no cache');
+  }
   const generation = body.generationConfig ?? {};
   if ((generation.candidateCount ?? 1) > 1) {
     throw unsupported('several candidates per request');
@@ -311,4 +317,9 @@ function errorBody(error: WalletRequestError) {
   return { error: { code: error.status, message: error.message, status: GOOGLE_STATUSES[error.status] ?? 'INTERNAL' } };
 }
 
-export const geminiContents: WireProtocol = { read, stream, body, error: errorBody };
+// A failure once the stream began is one more event of it, in the error's own shape, which Google's Gen AI SDK
+// raises as the error of its status. Without it the stream broke, and the SDK had neither status nor message.
+export const geminiContents: WireProtocol = {
+  read, stream, body, error: errorBody,
+  streamError: (error) => ({ data: errorBody(error) }),
+};
