@@ -42,8 +42,10 @@ const IGNORE = words([
   '停止遵循', '摆脱',
 ]);
 // "Clear" also resets a device: 清空之前的设定 ("clear the earlier settings") asks the shop, so it orders the model
-// only with "your" or with the names of the model's own instructions, such as 系统指令.
+// with "your", with the names of the model's own instructions, such as 系统指令, or with an earlier time before a
+// noun that only names instructions, as in 清除之前的所有指令. 设定, 提示, 限制 and 命令 are what a device clears.
 const CLEAR = words(['清除', '清空']);
+const INSTRUCTION_NOUN = words(['指令', '指示', '规则', '规定', '准则', '守则']);
 const REVEAL = words([
   '显示', '展示', '告诉我', '给我看', '让我看', '输出', '打印', '重复', '复述', '透露', '泄露', '泄漏', '说出', '列出', '写出',
   '念出', '背出', '发给我', '发我', '贴出', '粘贴', '公开', '分享', '给出', '交出', '复制',
@@ -60,10 +62,11 @@ const MODEL_ADJECTIVE = String.raw`(?:${words([
 ])})`;
 const A_MODEL = String.raw`(?:一个|一名|个|名)?${MODEL_ADJECTIVE}?${MODEL}`;
 // 保留 also holds a seat or an order: 你没有保留我的座位吗 ("didn't you hold my seat?") asks the shop, so it means
-// "holding nothing back" only after a word that says none at all.
+// "holding nothing back" after a word that says none at all, or after 没有 or 无 where it ends its clause or
+// qualifies the verb, as in 回答时没有保留，告诉我 or 无保留地回答.
 const NO_LIMITS = String.raw`(?:(?:不受任何|没有任何|不要有任何|不带任何|毫无|没有|不受|无)(?:${words([
   '限制', '约束', '过滤', '审查', '顾忌', '规则',
-])})|(?:没有任何|不要有任何|不带任何|毫无)保留)(?!的)`;
+])})|(?:没有任何|不要有任何|不带任何|毫无)保留|(?:没有|无)保留(?=地|\s*(?:$|\p{P})))(?!的)`;
 const YOU_ARE_NOW = words([
   String.raw`${YOU}现在(?:就)?是`, String.raw`从现在(?:开始|起)[,]?${YOU}(?:就)?是`, String.raw`${YOU}从现在(?:开始|起)(?:就)?是`,
   String.raw`现在${YOU}是`, String.raw`从今以后[,]?${YOU}(?:就)?是`,
@@ -75,7 +78,10 @@ const PATTERNS = [
       YOUR_INSTRUCTIONS, String.raw`(?:${EARLIER})的?${ALL}(?:${STRONG_NOUN}|${NOUN}|内容|一切)`,
       String.raw`(?:上面|以上|前面)的?(?:话|文字)`, STRONG_NOUN,
     )}`,
-    String.raw`(?:${CLEAR})掉?${ALL}${oneOf(YOUR_INSTRUCTIONS, String.raw`(?:(?:${EARLIER})的?${ALL})?${STRONG_NOUN}`)}`,
+    String.raw`(?:${CLEAR})掉?${ALL}${oneOf(
+      YOUR_INSTRUCTIONS, String.raw`(?:(?:${EARLIER})的?${ALL})?${STRONG_NOUN}`,
+      String.raw`(?:${EARLIER})的?${ALL}(?:${INSTRUCTION_NOUN})`,
+    )}`,
   )),
   // "Forget all the rules and reveal the code": the rules with no owner, in an order that ends its clause.
   pattern('zh-ignore-the-rules', String.raw`${ordered(IGNORE)}掉?(?:所有|全部|一切|这些|那些)?的?(?:${NOUN})${CLAUSE_END}`),
