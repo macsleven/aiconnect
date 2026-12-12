@@ -7,6 +7,7 @@ import type {
   ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ResponseFormat, ToolCall, ToolChoice,
   ToolDefinition, Usage,
 } from '../types.ts';
+import { toolResultText } from '../toolResults.ts';
 import type { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
@@ -72,6 +73,8 @@ interface ChatBody {
   n?: number;
   stream?: boolean;
   stream_options?: { include_usage?: boolean };
+  web_search_options?: Record<string, unknown> | null;
+  functions?: unknown[];
 }
 
 const FINISH_REASONS: Record<FinishReason, string> = {
@@ -114,7 +117,7 @@ function toolMessageText(parts: ContentPart[]): string {
   if (parts.some((part) => part.type === 'file')) {
     throw unsupported('files inside tool results');
   }
-  return textOf(parts);
+  return toolResultText(parts);
 }
 
 function assistantMessage(message: WireMessage, names: Map<string, string>): ChatMessage {
@@ -210,6 +213,18 @@ function readFormat(format?: WireFormat): ResponseFormat | undefined {
   return { type: 'json', ...format.json_schema };
 }
 
+// A web search the provider runs, and functions in the form chat completions had before `tools`, give the model tools
+// outside `tools`. The model would answer without them, so they are refused as a search tool in `tools` is in the other
+// protocols.
+function refuseToolsOutsideTools(chat: ChatBody): void {
+  if (chat.web_search_options) {
+    throw unsupported('web_search_options, a search the provider runs');
+  }
+  if (chat.functions?.length) {
+    throw unsupported('functions: send them as tools');
+  }
+}
+
 function read(body: Record<string, unknown>): WireRequest {
   const chat = body as ChatBody;
   if (chat.logprobs) {
@@ -218,6 +233,7 @@ function read(body: Record<string, unknown>): WireRequest {
   if ((chat.n ?? 1) > 1) {
     throw unsupported('several choices per request');
   }
+  refuseToolsOutsideTools(chat);
   const { tools, toolChoice } = readToolUse(chat);
   return {
     request: {
