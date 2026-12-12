@@ -117,6 +117,20 @@ test('a line indented under a list item, or right under it, joins the item on a 
   ]);
 });
 
+test('after a blank line, a line joins the item only when indented to the column of the item\'s words', () => {
+  const kinds = (text: string) => answerBlocks(text).map((block) => block.kind);
+  // The words start at column 2 under `- `, 3 under `1. ` and 4 under `10. `, and a tab reaches column 4.
+  for (const joined of ['- a\n\n  b', '1. a\n\n   b', '10. a\n\n    b', '1. a\n\n\tb', '1)  a\n\n    b']) {
+    assert.deepEqual(kinds(joined), ['list'], JSON.stringify(joined));
+  }
+  for (const after of ['- a\n\n b', '1. a\n\n  b', '10. a\n\n   b', '1)  a\n\n   b', '- a\n\nb']) {
+    assert.deepEqual(kinds(after), ['list', 'paragraph'], JSON.stringify(after));
+  }
+  const [steps] = answerBlocks('Intro:\n- a\n  b\n\nAfter');
+  assert.deepEqual(steps.kind === 'paragraph' && steps.runs, [{ kind: 'text', text: 'Intro:' }]);
+  assert.deepEqual(kinds('Intro:\n- a\n  b\n\nAfter'), ['paragraph', 'list', 'paragraph']);
+});
+
 test('a divider ends the paragraph or the list above it, and the list after it starts anew', () => {
   for (const divider of ['***', '___', '- - -', '* * *']) {
     assert.deepEqual(answerBlocks(`Shipping takes 3 days.\n${divider}\nReturns are free.`).map((block) => block.kind), [
