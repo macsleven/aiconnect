@@ -31,6 +31,9 @@ const ANSWERS = [
   // Lines under list items, right under them or after a blank line, indented to the item's words or not.
   '1. **Preheat**\n   Set the oven to 200°C.\n\n2. **Bake**\nBake for 20 minutes.\n\n   Then rest.\n\n  Not in it\n'
     + '- a\n\n  b\n\n\n  c\n10. d\n\n    e\n\n   f\n- g\n\th\nEnd',
+  // Autolinks whose closing bracket arrives last, next to marks, in a link's words and in a table.
+  'See <https://example.com/menu>, <mailto:help@example.com> or <mailto:>.\n**<https://a.com/x*y>** [<https://b.com>](/p)\n'
+    + '| <https://c.com/a|b> | \x60<https://d.com>\x60 |\n|---|---|\n| <https://e.com/(x)> | <javascript:x> |',
 ];
 
 function freeze(value: unknown): void {

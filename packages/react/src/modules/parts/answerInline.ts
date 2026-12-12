@@ -3,8 +3,9 @@
 // the stream has not closed yet stays plain text until its closing half arrives. An image is never drawn, since it
 // would load by itself: its description stays as text. A bare web address becomes a link labelled with its host
 // and path, and a link inside bold or italic text stays a link. A link's words show their bold, italic and code,
-// and a link or an address inside them stays text. A backslash before punctuation shows the punctuation alone.
-// The blocks these runs make up are read in answerMarkdown.ts.
+// and a link or an address inside them stays text. An address in angle brackets is a link without its brackets.
+// A backslash before punctuation shows the punctuation alone. The blocks these runs make up are read in
+// answerMarkdown.ts.
 
 import { leadsToSitePage } from '@tensorpass/aiconnect';
 
@@ -65,7 +66,7 @@ const EM = new RegExp(String.raw`\*(${EM_WORDS})\*(?!\*${PLAIN}+\*\*)`, 'y');
 // keeps its backslashes, since its text is never read for marks.
 const ESCAPE = /\\([!-/:-@[-\x60{-~])/y;
 const LABEL_END = /[\]\n]/g;
-const MARK_STARTS = new Set(['\\', '*', '\x60', '!', '[', 'h', 'H', 'w', 'W']);
+const MARK_STARTS = new Set(['\\', '*', '\x60', '!', '[', 'h', 'H', 'w', 'W', '<']);
 const WEB_OR_MAIL = /^(https?:\/\/|mailto:)/i;
 const SCHEME = /^https?:\/\//i;
 const LABEL_LENGTH = 40;
@@ -85,6 +86,22 @@ function addressLabel(href: string): string {
   const url = new URL(href);
   const label = `${url.host.replace(/^www\./i, '')}${url.pathname.replace(/\/$/, '')}`;
   return label.length > LABEL_LENGTH ? `${label.slice(0, LABEL_LENGTH - 1)}…` : label;
+}
+
+// A CommonMark autolink to the web or to mail, as in `<https://example.com/menu>`: its whole address is the one the
+// answer guard reads between the brackets (AUTOLINK in core's markdownAddresses.ts), and the brackets are not
+// shown. An autolink to any other scheme stays as it is written, and so does `<mailto:>`, which has no address
+// to show and would draw an empty link.
+const AUTOLINK = /<((?:https?|mailto):[^\s<>]+)>/iy;
+
+function autolinkRun(address: string): InlineRun | null {
+  if (!URL.canParse(address)) {
+    return null;
+  }
+  if (SCHEME.test(address)) {
+    return { kind: 'link', runs: [{ kind: 'text', text: addressLabel(address) }], href: address };
+  }
+  return { kind: 'link', runs: [{ kind: 'text', text: address.replace(/^mailto:/i, '') }], href: address };
 }
 
 function addressRun(address: string): InlineRun {
@@ -191,6 +208,11 @@ function markAt(reading: LineReading, at: number): Mark | null {
   }
   if (inLink) {
     return null;
+  }
+  if (text[at] === '<') {
+    const autolink = matchAt(AUTOLINK, text, at);
+    const run = autolink ? autolinkRun(autolink[1]) : null;
+    return autolink && run ? { end: at + autolink[0].length, run } : null;
   }
   const address = matchAt(ADDRESS, text, at);
   return address ? { end: at + address[0].length, run: addressRun(address[1]) } : null;
