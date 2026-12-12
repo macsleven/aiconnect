@@ -17,7 +17,7 @@ import type { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
-  EMPTY_PARAMETERS, allowedToolUse, errorType, filePart, requestToolArguments, toolNameOf, toolResultContent,
+  EMPTY_PARAMETERS, LOGPROBS, allowedToolUse, errorType, filePart, requestToolArguments, toolNameOf, toolResultContent,
   unsupported, userContent,
 } from './wireProtocol.ts';
 import type { AnswerContext, StreamError, ToolUse, WireProtocol, WireRequest } from './wireProtocol.ts';
@@ -67,6 +67,7 @@ interface ResponsesBody {
   previous_response_id?: string;
   conversation?: string | { id: string } | null;
   prompt?: { id: string } | null;
+  include?: string[];
   stream?: boolean;
 }
 
@@ -274,9 +275,17 @@ function refuseStoredState(body: ResponsesBody): void {
   }
 }
 
+// The fields the wallet cannot honour, each refused with a 400 where the answer would come back without what it asks.
+function refuseUntakenFields(body: ResponsesBody): void {
+  refuseStoredState(body);
+  if (body.include?.includes('message.output_text.logprobs')) {
+    throw unsupported(LOGPROBS);
+  }
+}
+
 function read(raw: Record<string, unknown>, answered: AnsweredMessages): WireRequest {
   const body = raw as ResponsesBody;
-  refuseStoredState(body);
+  refuseUntakenFields(body);
   const { tools, toolChoice } = readToolUse(body);
   return {
     request: {

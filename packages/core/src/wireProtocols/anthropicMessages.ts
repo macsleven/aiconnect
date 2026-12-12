@@ -201,13 +201,17 @@ function readFormat(format: OutputFormat | null | undefined): ResponseFormat | u
   return { type: 'json', schema: format.schema };
 }
 
-// MCP servers give the model tools the provider calls itself, outside `tools`, where such a tool is refused. The model
-// would answer without them.
-function read(raw: Record<string, unknown>): WireRequest {
-  const body = raw as MessagesBody;
+// The fields the wallet cannot honour, refused with a 400. MCP servers give the model tools the provider calls itself,
+// outside `tools`, where such a tool is refused, so the model would answer without them.
+function refuseUntakenFields(body: MessagesBody): void {
   if (body.mcp_servers?.length) {
     throw unsupported('mcp_servers, whose tools the provider calls');
   }
+}
+
+function read(raw: Record<string, unknown>): WireRequest {
+  const body = raw as MessagesBody;
+  refuseUntakenFields(body);
   return {
     request: {
       messages: readMessages(body),

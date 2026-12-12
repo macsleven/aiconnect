@@ -180,6 +180,16 @@ test('a conversation stored by the provider is refused, as previous_response_id 
   assert.equal(wallet.requests.length, 0);
 });
 
+test('a request for logprobs is refused with a 400, since the answer would come back without them', async () => {
+  const wallet = scriptedWallet();
+  const providerOptions = { openai: { logprobs: 3 } };
+  await assert.rejects(
+    generateText({ model: wallet.openai(MODEL), prompt: 'Hi', providerOptions, maxRetries: 0 }),
+    (error) => APICallError.isInstance(error) && error.statusCode === 400 && /token likelihoods/.test(error.message),
+  );
+  assert.equal(wallet.requests.length, 0);
+});
+
 test('a prompt stored by OpenAI is refused, since the model would answer without its instructions', () => {
   const url = new URL('https://api.openai.com/v1/responses');
   assert.throws(() => createOpenAiResponses().read({ input: 'Hi', prompt: { id: 'pmpt_1' } }, url), {

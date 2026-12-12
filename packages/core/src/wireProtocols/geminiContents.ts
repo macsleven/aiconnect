@@ -13,7 +13,7 @@ import { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
-  allowedToolUse, EMPTY_PARAMETERS, filePart, toolResultContent, unsupported, userContent,
+  allowedToolUse, EMPTY_PARAMETERS, filePart, LOGPROBS, toolResultContent, unsupported, userContent,
 } from './wireProtocol.ts';
 import type { AnswerContext, ToolMode, ToolUse, WireProtocol, WireRequest } from './wireProtocol.ts';
 
@@ -52,6 +52,7 @@ interface GenerateBody {
     maxOutputTokens?: number;
     temperature?: number;
     topP?: number;
+    responseLogprobs?: boolean;
     stopSequences?: string[];
     candidateCount?: number;
     responseMimeType?: string;
@@ -239,14 +240,18 @@ function readToolUse(body: GenerateBody): ToolUse {
 // would answer in free text and the app could not tell, so it is refused; the same enum in a JSON schema is taken.
 const ANSWER_TYPES = new Set(['text/plain', 'application/json']);
 
-function read(raw: Record<string, unknown>, url: URL): WireRequest {
-  const body = raw as GenerateBody;
+// The fields and the generation settings the wallet cannot honour, each refused with a 400 where the answer would
+// come back without what it asks.
+function refuseUntakenConfig(body: GenerateBody): void {
   // A cache Google stores holds contents the request then leaves out. The wallet stores none, so the request would
   // reach the model without them.
   if (body.cachedContent) {
     throw unsupported('cachedContent: send the cached contents in the request, AI Wallet keeps no cache');
   }
   const generation = body.generationConfig ?? {};
+  if (generation.responseLogprobs) {
+    throw unsupported(LOGPROBS);
+  }
   if ((generation.candidateCount ?? 1) > 1) {
     throw unsupported('several candidates per request');
   }
@@ -259,9 +264,15 @@ function read(raw: Record<string, unknown>, url: URL): WireRequest {
   if (mimeType && !ANSWER_TYPES.has(mimeType)) {
     throw unsupported(`answers of type ${mimeType}; ask for application/json with a schema instead`);
   }
+}
+
+function read(raw: Record<string, unknown>, url: URL): WireRequest {
+  const body = raw as GenerateBody;
+  refuseUntakenConfig(body);
+  const generation = body.generationConfig ?? {};
   const { responseJsonSchema, responseSchema } = generation;
   const schema = responseJsonSchema ?? (responseSchema ? jsonSchemaOf(responseSchema) : undefined);
-  const json = mimeType === 'application/json';
+  const json = generation.responseMimeType === 'application/json';
   const { tools, toolChoice } = readToolUse(body);
   return {
     request: {
