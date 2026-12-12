@@ -36,8 +36,11 @@ export type AnswerBlock =
   }
   | { kind: 'quote'; blocks: AnswerBlock[]; dir?: 'rtl' | 'ltr' };
 
-const BULLET = /^\s*[-*•]\s+(.*)$/;
-const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
+// A list item's marker and the spaces after it, whose width is the column the item's words start at.
+const BULLET = /^(\s*[-*•]\s+)(.*)$/;
+const NUMBERED = /^(\s*(\d+)[.)]\s+)(.*)$/;
+const INDENT = /^\s*/;
+const TAB_STOP = 4;
 const HEADING = /^\s*#{1,6}\s+(.*)$/;
 // A divider, as CommonMark reads one (a thematic break): three or more of the same mark, with spaces between
 // them or not, indented by three spaces at most. It is read before a list item, since `* * *` and `- - -`
@@ -72,19 +75,32 @@ function withoutClosingHashes(text: string): string {
   return end === 0 || words[end - 1] === ' ' || words[end - 1] === '\t' ? words.slice(0, end).trimEnd() : words;
 }
 
+// The columns `space` takes at the start of a line, a tab reaching the next multiple of four as in CommonMark.
+function columnsOf(space: string): number {
+  let columns = 0;
+  for (const char of space) {
+    columns = char === '\t' ? columns + TAB_STOP - (columns % TAB_STOP) : columns + 1;
+  }
+  return columns;
+}
+
 interface ListItemLine {
   ordered: boolean;
   number: number;
   text: string;
+  // The column the item's words start at: 2 under `- `, 3 under `1. `, 4 under `10. `.
+  column: number;
 }
 
 function listItem(line: string): ListItemLine | null {
   const bullet = BULLET.exec(line);
   if (bullet) {
-    return { ordered: false, number: 1, text: bullet[1] };
+    return { ordered: false, number: 1, text: bullet[2], column: columnsOf(bullet[1]) };
   }
   const numbered = NUMBERED.exec(line);
-  return numbered ? { ordered: true, number: Number(numbered[1]), text: numbered[2] } : null;
+  return numbered
+    ? { ordered: true, number: Number(numbered[2]), text: numbered[3], column: columnsOf(numbered[1]) }
+    : null;
 }
 
 // Adds a list item to the list above it when that list has the same kind, else starts a list. A numbered
@@ -106,10 +122,19 @@ function addListItem(blocks: AnswerBlock[], item: ListItemLine): void {
   blocks.push({ kind: 'list', ordered: item.ordered, ...start, items: [runs], ...(dir ? { dir } : {}) });
 }
 
+// Whether `line` belongs to the last item of the list above it, as CommonMark reads it: a line right under the
+// item, or one after a blank line indented to the column of the item's words, as a model writes a step's
+// explanation under the step. Under `1. ` that takes three spaces, so a line of two after a blank line ends the list.
+function joinsItem({ blocks, afterBlank, itemColumn }: LinesState, line: string): boolean {
+  return blocks.at(-1)?.kind === 'list' && (!afterBlank || columnsOf(INDENT.exec(line)?.[0] ?? '') >= itemColumn);
+}
+
 // Adds a line to the blocks read so far: an underline turns the paragraph right above it into a heading,
-// a list item joins the list above it, a heading and a divider stand alone, and other lines join the
-// paragraph above them until a blank line ends it.
-function addLine(blocks: AnswerBlock[], line: string, afterBlank: boolean): void {
+// a list item joins the list above it, a heading and a divider stand alone, a line that belongs to the list item
+// above it joins that item on a line of its own (joinsItem), and other lines join the paragraph above them until a
+// blank line ends it.
+function addLine(state: LinesState, line: string): void {
+  const { blocks, afterBlank } = state;
   const last = blocks.at(-1);
   const inParagraph = last?.kind === 'paragraph' && !afterBlank;
   if (inParagraph && UNDERLINE.test(line)) {
@@ -123,11 +148,16 @@ function addLine(blocks: AnswerBlock[], line: string, afterBlank: boolean): void
   const item = listItem(line);
   if (item) {
     addListItem(blocks, item);
+    state.itemColumn = item.column;
     return;
   }
   const heading = HEADING.exec(line);
   if (heading) {
     blocks.push({ kind: 'heading', runs: inlineRuns(withoutClosingHashes(heading[1])) });
+    return;
+  }
+  if (last?.kind === 'list' && joinsItem(state, line)) {
+    last.items.at(-1)?.push({ kind: 'text', text: '\n' }, ...inlineRuns(line.trim()));
     return;
   }
   if (inParagraph) {
@@ -276,6 +306,9 @@ interface LinesState {
   blocks: AnswerBlock[];
   afterBlank: boolean;
   code: OpenCode | null;
+  // The column of the words of the last list item read (joinsItem). A reading that resumes rereads the list from
+  // its first item, so the column is never carried from a reading before.
+  itemColumn: number;
 }
 
 // Reads the line at `at` into the blocks and returns how many lines it took. A table or a quotation takes the
@@ -300,7 +333,7 @@ function readLine(state: LinesState, at: number): number {
     return 1;
   }
   if (taken === 0) {
-    addLine(state.blocks, line, state.afterBlank);
+    addLine(state, line);
   }
   state.afterBlank = false;
   return Math.max(taken, 1);
@@ -320,7 +353,9 @@ export interface LinesReading {
 export function readLines(reading: Reading, above: AnswerBlock[] = [], afterBlank = true): LinesReading {
   const { streaming } = reading;
   const lines = streaming && endsInPartialMark(reading.lines) ? reading.lines.slice(0, -1) : reading.lines;
-  const state: LinesState = { reading: { ...reading, lines }, blocks: [...above], afterBlank, code: null };
+  const state: LinesState = { reading: { ...reading, lines }, blocks: [...above], afterBlank, code: null,
+    itemColumn: Number.POSITIVE_INFINITY,
+  };
   const starts: BlockStart[] = [];
   for (let at = 0; at < lines.length;) {
     const count = state.blocks.length;
