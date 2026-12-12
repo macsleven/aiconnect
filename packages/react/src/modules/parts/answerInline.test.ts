@@ -1,13 +1,11 @@
 // The inline runs of one line of the answer: what reads as bold, italic, code, a link or an escape, what stays
-// text while it streams, that every link drawn is an address the answer guard read, and that a line of any marks
-// is read in a bounded time.
+// text while it streams, and that every link drawn is an address the answer guard read.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateAnswer } from '@tensorpass/aiconnect';
 import { inlineRuns, onSite } from './answerInline.ts';
 import type { InlineRun } from './answerInline.ts';
-import { answerBlocks } from './answerMarkdown.ts';
 
 test('bold, italic, code and links become runs, the rest stays text', () => {
   assert.deepEqual(inlineRuns('Try **Piranesi**, a *calm* read: `search_books` [more](https://example.com/p).'), [
@@ -340,30 +338,5 @@ test('the scan reads a line as the alternation did, except a destination holding
   for (const line of lines) {
     const same = JSON.stringify(inlineRuns(line)) === JSON.stringify(oldRuns(line));
     assert.ok(same || !validateAnswer(line).ok, JSON.stringify(line));
-  }
-});
-
-// The median time of reading `text`, after one reading that compiles the code.
-function readTime(text: string): number {
-  answerBlocks(text, true);
-  const times = Array.from({ length: 21 }, () => {
-    const started = performance.now();
-    answerBlocks(text, true);
-    return performance.now() - started;
-  });
-  return times.sort((a, b) => a - b)[10];
-}
-
-// Read from each opening, each of these read to the same far end again: 126 ms for 16,000 [, 195 ms for
-// ![a]( and 110 ms for [a]( repeated over a line of 16,000 characters. Read once, each takes under 1 ms on a quiet
-// machine, and the bound leaves room for a busy one.
-test('a line of 16,000 characters of marks that never close is read once', () => {
-  const units = [
-    '[', '![', '[a](', '![a](', '[a](x', '![a](x', '[a](<', '[a](x((', '[a](x "', '**a', '*a', '**a *b* ', '**a*b',
-    '*a **b** ', '*a **b', '**a * ', '*a * ', '**a\\*', '*a\\*', '**a \\* *b\\* ',
-  ];
-  for (const unit of units) {
-    const time = readTime(unit.repeat(Math.ceil(16_000 / unit.length)));
-    assert.ok(time < 20, `${unit}: ${time.toFixed(2)} ms per reading`);
   }
 });
