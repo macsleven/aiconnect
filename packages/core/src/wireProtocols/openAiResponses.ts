@@ -17,8 +17,8 @@ import type { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
-  EMPTY_PARAMETERS, allowedToolUse, errorType, filePart, requestToolArguments, toolNameOf, toolResultContent,
-  unsupported, userContent,
+  EMPTY_PARAMETERS, LOGPROBS, allowedToolUse, errorType, filePart, objectList, requestToolArguments, toolNameOf,
+  toolResultContent, unsupported, userContent,
 } from './wireProtocol.ts';
 import type { AnswerContext, StreamError, ToolUse, WireProtocol, WireRequest } from './wireProtocol.ts';
 
@@ -64,8 +64,11 @@ interface ResponsesBody {
   max_output_tokens?: number;
   temperature?: number;
   top_p?: number;
+  parallel_tool_calls?: boolean;
   previous_response_id?: string;
   conversation?: string | { id: string } | null;
+  prompt?: { id: string } | null;
+  include?: string[];
   stream?: boolean;
 }
 
@@ -120,11 +123,11 @@ function partOf(part: InputPart): ContentPart {
   throw unsupported(`${part.type} content`);
 }
 
-function partsOf(content: string | InputPart[] | undefined): ContentPart[] {
+function partsOf(content: string | InputPart[] | undefined, field: string): ContentPart[] {
   if (typeof content === 'string') {
     return content ? [{ type: 'text', text: content }] : [];
   }
-  return (content ?? []).map(partOf);
+  return objectList(content, field).map(partOf);
 }
 
 // The id that ties a function call to its output, which neither may leave out.
@@ -151,7 +154,7 @@ function readFunctionCall({ messages, names }: Reading, item: InputItem): void {
 }
 
 function readMessage(item: InputItem): ChatMessage {
-  const parts = partsOf(item.content);
+  const parts = partsOf(item.content, 'content');
   switch (item.role) {
     case 'system':
     case 'developer':
@@ -181,7 +184,7 @@ function readItem(reading: Reading, item: InputItem): void {
     readFunctionCall(reading, item);
   } else if (item.type === 'function_call_output') {
     const toolCallId = callIdOf(item);
-    const content = toolResultContent(partsOf(item.output));
+    const content = toolResultContent(partsOf(item.output, 'output'));
     reading.messages.push({ role: 'tool', toolCallId, name: toolNameOf(reading.names, toolCallId), content });
   } else if (item.type === undefined || item.type === 'message') {
     reading.messages.push(readMessage(item));
@@ -195,13 +198,18 @@ function readInput(body: ResponsesBody, answered: AnsweredMessages): ChatMessage
   if (body.instructions) {
     reading.messages.push({ role: 'system', content: body.instructions });
   }
-  const items = typeof body.input === 'string' ? [{ role: 'user', content: body.input }] : body.input ?? [];
+  const items = typeof body.input === 'string'
+    ? [{ role: 'user', content: body.input }]
+    : objectList(body.input, 'input');
   items.forEach((item) => readItem(reading, item));
   return reading.messages;
 }
 
-function readTools(tools?: WireTool[]): ToolDefinition[] | undefined {
-  return tools?.map((tool) => {
+function readTools(tools?: WireTool[] | null): ToolDefinition[] | undefined {
+  if (tools === undefined || tools === null) {
+    return undefined;
+  }
+  return objectList(tools, 'tools').map((tool) => {
     if (tool.type !== 'function' || !tool.name) {
       throw unsupported(`${tool.type} tools`);
     }
@@ -227,7 +235,7 @@ function readAllowedTools(mode: string | undefined, listed: AllowedTool[] = [], 
   if (mode !== 'auto' && mode !== 'required') {
     throw unsupported(`the ${mode ?? 'missing'} mode of allowed_tools`);
   }
-  const names = listed.map((entry) => {
+  const names = objectList(listed, 'tool_choice.tools').map((entry) => {
     if (entry.type !== 'function') {
       throw unsupported(`${entry.type} tools in allowed_tools`);
     }
@@ -258,20 +266,32 @@ function readFormat(format: NonNullable<ResponsesBody['text']>['format']): Respo
   return { type: 'json', name: format.name, schema: format.schema, strict: format.strict };
 }
 
-// Both options name a conversation the provider stores, and with `conversation` the AI SDK leaves out every earlier
-// answer that has an id. The wallet stores none, so the request would reach the model without them.
-function refuseStoredConversation(body: ResponsesBody): void {
+// Each option names something OpenAI stores: a conversation or a prompt. With `conversation` the AI SDK leaves out
+// every earlier answer that has an id, and with `prompt` the request leaves out the prompt's instructions. The wallet
+// stores none, so the request would reach the model without them.
+function refuseStoredState(body: ResponsesBody): void {
   if (body.previous_response_id) {
     throw unsupported('previous_response_id: send the whole conversation, AI Wallet keeps none');
   }
   if (body.conversation) {
     throw unsupported('conversation: send the whole conversation, AI Wallet keeps none');
   }
+  if (body.prompt) {
+    throw unsupported('prompt: send the prompt\'s instructions and messages in the request, AI Wallet keeps no prompt');
+  }
+}
+
+// The fields the wallet cannot honour, each refused with a 400 where the answer would come back without what it asks.
+function refuseUntakenFields(body: ResponsesBody): void {
+  refuseStoredState(body);
+  if (body.include?.includes('message.output_text.logprobs')) {
+    throw unsupported(LOGPROBS);
+  }
 }
 
 function read(raw: Record<string, unknown>, answered: AnsweredMessages): WireRequest {
   const body = raw as ResponsesBody;
-  refuseStoredConversation(body);
+  refuseUntakenFields(body);
   const { tools, toolChoice } = readToolUse(body);
   return {
     request: {
@@ -282,6 +302,7 @@ function read(raw: Record<string, unknown>, answered: AnsweredMessages): WireReq
         temperature: body.temperature,
         topP: body.top_p,
         toolChoice,
+        parallelToolCalls: body.parallel_tool_calls,
         responseFormat: readFormat(body.text?.format),
       },
     },
@@ -337,12 +358,16 @@ function outputItems(context: AnswerContext, { message }: ChatResponse) {
   return [...text, ...(message.toolCalls ?? []).map(functionCallItem)];
 }
 
+// The sequence number of each answer's next event. A failure's error event, which walletFetch writes once the stream
+// failed, takes it too: OpenAI numbers that event as well, and the Vercel AI SDK refuses one without a number.
+const nextSequence = new WeakMap<AnswerContext, number>();
+
 // Each event carries its type and a sequence number, as the provider numbers them.
-function eventSender(write: EventWriter) {
-  let sequence = 0;
+function eventSender(write: EventWriter, context: AnswerContext) {
   return (type: string, fields: Record<string, unknown>) => {
+    const sequence = nextSequence.get(context) ?? 0;
     write.send({ type, sequence_number: sequence, ...fields }, type);
-    sequence += 1;
+    nextSequence.set(context, sequence + 1);
   };
 }
 
@@ -366,7 +391,7 @@ function writeFunctionCall(send: ReturnType<typeof eventSender>, call: ToolCall,
 async function stream(
   answer: WalletAnswer, write: EventWriter, context: AnswerContext, answered: AnsweredMessages,
 ): Promise<void> {
-  const send = eventSender(write);
+  const send = eventSender(write, context);
   const id = `msg_${context.id}`;
   send('response.created', { response: responseObject(context, (await answer.started).model) });
   let streamed: string | undefined;
@@ -403,9 +428,12 @@ function errorBody(error: WalletRequestError) {
   return { error: { message: error.message, type: errorType(error.status), param: null, code: error.code ?? null } };
 }
 
-function streamError(error: WalletRequestError): StreamError {
+function streamError(error: WalletRequestError, context: AnswerContext): StreamError {
   return {
-    data: { type: 'error', code: errorType(error.status), message: error.message, param: null },
+    data: {
+      type: 'error', sequence_number: nextSequence.get(context) ?? 0, code: errorType(error.status),
+      message: error.message, param: null,
+    },
     event: 'error',
   };
 }

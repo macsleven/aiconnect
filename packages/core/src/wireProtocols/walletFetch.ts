@@ -89,12 +89,19 @@ function asRequest(input: RequestInfo | URL, init?: RequestInit): Request {
   return new Request(input, streamed ? { ...init, duplex: 'half' } as RequestInit : init);
 }
 
+// Every protocol's body is a JSON object. Any other JSON value, such as null, a list or a text, is refused here,
+// where a reader would throw a TypeError on it or send the wallet an empty request.
 async function jsonBody(request: Request): Promise<Record<string, unknown>> {
+  let parsed: unknown;
   try {
-    return await request.json() as Record<string, unknown>;
+    parsed = await request.json();
   } catch {
     throw new WalletRequestError('The request body is not JSON', 400);
   }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new WalletRequestError('The request body must be a JSON object', 400);
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function streamResponse(protocol: WireProtocol, answer: WalletAnswer, context: AnswerContext, stop: () => void) {
@@ -105,7 +112,7 @@ function streamResponse(protocol: WireProtocol, answer: WalletAnswer, context: A
       if (!protocol.streamError || (error as Error)?.name === 'AbortError') {
         throw error;
       }
-      const { data, event } = protocol.streamError(walletError(error));
+      const { data, event } = protocol.streamError(walletError(error), context);
       writer.send(data, event);
     }
   }, stop);

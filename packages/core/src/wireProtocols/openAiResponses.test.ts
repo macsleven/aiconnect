@@ -7,11 +7,12 @@ import { test } from 'node:test';
 import { createOpenAI } from '@ai-sdk/openai';
 import {
   APICallError, convertToModelMessages, defaultSettingsMiddleware, generateText, jsonSchema, readUIMessageStream,
-  stepCountIs, streamText, tool, wrapLanguageModel,
+  stepCountIs, StreamProviderError, streamText, tool, wrapLanguageModel,
 } from 'ai';
 import type { ModelMessage, UIMessage } from 'ai';
 import type { ConnectedState } from '../connectionState.ts';
 import type { ChatRequest, ChatResponse, ProviderSession, ToolCall } from '../types.ts';
+import { WalletRequestError } from '../walletProvider.ts';
 import { createOpenAiResponses } from './openAiResponses.ts';
 import { createWalletFetch } from './walletFetch.ts';
 
@@ -19,6 +20,8 @@ interface Reply {
   texts: string[];
   response?: ChatResponse;
   toolCalls?: ToolCall[];
+  // Fails once its texts streamed, as a provider that stops in the middle of an answer does.
+  failure?: Error;
 }
 
 const USAGE = { inputTokens: 12, outputTokens: 5, cachedInputTokens: 2 };
@@ -56,6 +59,9 @@ function linkedWallet(link: Partial<ConnectedState>, ...replies: Reply[]) {
       const reply = replies.shift()!;
       request.onStart?.({ providerName: 'Claude', model: 'claude-sonnet-5-5' });
       reply.texts.forEach((text) => request.onText?.(text));
+      if (reply.failure) {
+        throw reply.failure;
+      }
       return reply.response ?? hang(request.signal);
     },
   };
@@ -174,6 +180,25 @@ test('a conversation stored by the provider is refused, as previous_response_id 
   assert.equal(wallet.requests.length, 0);
 });
 
+test('a request for logprobs is refused with a 400, since the answer would come back without them', async () => {
+  const wallet = scriptedWallet();
+  const providerOptions = { openai: { logprobs: 3 } };
+  await assert.rejects(
+    generateText({ model: wallet.openai(MODEL), prompt: 'Hi', providerOptions, maxRetries: 0 }),
+    (error) => APICallError.isInstance(error) && error.statusCode === 400 && /token likelihoods/.test(error.message),
+  );
+  assert.equal(wallet.requests.length, 0);
+});
+
+test('a prompt stored by OpenAI is refused, since the model would answer without its instructions', () => {
+  const url = new URL('https://api.openai.com/v1/responses');
+  assert.throws(() => createOpenAiResponses().read({ input: 'Hi', prompt: { id: 'pmpt_1' } }, url), {
+    status: 400,
+    message: 'AI Wallet does not take prompt: send the prompt\'s instructions and messages in the request, '
+      + 'AI Wallet keeps no prompt',
+  });
+});
+
 test('the fetch keeps the 256 messages it last wrote or read', async () => {
   const wallet = scriptedWallet(...Array.from({ length: 258 }, (_, index) => textReply(`Answer ${index}`)));
   const answers = [];
@@ -254,4 +279,45 @@ test('a tool result holding an image is refused with a 400 where the wallet or t
     assert.deepEqual(output.output.map((part) => (part as { type: string }).type), ['input_text', 'input_image']);
     assert.equal(wallet.requests.length, 1);
   }
+});
+
+test('a function_call_output\'s text items reach the model an item to a line, so `42` and `17` stay apart', () => {
+  const input = [
+    { role: 'user', content: 'How many orders?' },
+    { type: 'function_call', call_id: 'call_1', name: 'orders', arguments: '{}' },
+    {
+      type: 'function_call_output',
+      call_id: 'call_1',
+      output: [{ type: 'input_text', text: 'open orders: 42' }, { type: 'input_text', text: 'closed orders: 17' }],
+    },
+  ];
+  const url = new URL('https://api.openai.com/v1/responses');
+  const { request } = createOpenAiResponses().read({ input, store: false }, url);
+  assert.deepEqual(request.messages.at(-1), {
+    role: 'tool', toolCallId: 'call_1', name: 'orders', content: 'open orders: 42\nclosed orders: 17',
+  });
+});
+
+// Each event of OpenAI's Responses stream has a sequence number, the error event too. The Vercel AI SDK refuses an
+// error event without one, and gave a TypeValidationError in place of the failure.
+test('a failure after the stream began takes the next sequence number, and the Vercel AI SDK reads it', async () => {
+  const failure = new WalletRequestError('Claude stopped in the middle of the answer', 502);
+  const { openai } = scriptedWallet({ texts: ['Once ', 'upon'], failure });
+  const errors: unknown[] = [];
+  const result = streamText({
+    model: openai(MODEL), prompt: 'A story', includeRawChunks: true,
+    onError: ({ error }) => {
+      errors.push(error);
+    },
+  });
+  const sequences: unknown[] = [];
+  for await (const part of result.fullStream) {
+    if (part.type === 'raw') {
+      sequences.push((part.rawValue as { sequence_number?: unknown }).sequence_number);
+    }
+  }
+  assert.deepEqual(sequences, [0, 1, 2, 3, 4, 5]);
+  const [error] = errors;
+  assert.ok(StreamProviderError.isInstance(error));
+  assert.equal(error.message, 'Claude stopped in the middle of the answer');
 });

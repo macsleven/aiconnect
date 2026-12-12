@@ -42,6 +42,15 @@ test('an allowed_tools choice the wallet cannot honour is refused with a 400 tha
   }
 });
 
+test('a request for logprobs is refused with a 400, since the answer would come back without them', () => {
+  const messages = [{ role: 'user', content: 'Hi' }];
+  assert.throws(() => openAiChat.read({ messages, logprobs: true, top_logprobs: 3 }, URL_CHAT), {
+    status: 400, message: 'AI Wallet does not take logprobs: its answers carry no token likelihoods',
+  });
+  const read = openAiChat.read({ messages, logprobs: false }, URL_CHAT).request;
+  assert.deepEqual(read.messages, [{ role: 'user', content: 'Hi' }]);
+});
+
 test('a tool message holding an image is refused with a 400, as OpenAI refuses it too', () => {
   const call = { id: 'call_1', type: 'function', function: { name: 'search', arguments: '{}' } };
   const messages = [
@@ -63,4 +72,45 @@ test('a tool message holding an image is refused with a 400, as OpenAI refuses i
   const text = { ...messages[2], content: [{ type: 'text', text: 'The cover' }] };
   const read = openAiChat.read({ messages: [...messages.slice(0, 2), text], tools: TOOLS }, URL_CHAT).request;
   assert.deepEqual(read.messages[2], { role: 'tool', toolCallId: 'call_1', name: 'search', content: 'The cover' });
+});
+
+test('an answer asked for in audio is refused with a 400, since the wallet answers in text only', () => {
+  const messages = [{ role: 'user', content: 'Read me the blurb' }];
+  const audio = { voice: 'alloy', format: 'wav' };
+  assert.throws(() => openAiChat.read({ messages, modalities: ['text', 'audio'], audio }, URL_CHAT), {
+    status: 400, message: 'AI Wallet does not take answers in audio; ask for text and turn it into speech on the page',
+  });
+  const read = openAiChat.read({ messages, modalities: ['text'] }, URL_CHAT).request;
+  assert.deepEqual(read.messages, [{ role: 'user', content: 'Read me the blurb' }]);
+});
+
+test('a web search and functions outside tools are refused with a 400, where the model answered without them', () => {
+  const question = [{ role: 'user', content: 'What changed in the news today?' }];
+  const search = { messages: question, web_search_options: { search_context_size: 'low' } };
+  assert.throws(() => openAiChat.read(search, URL_CHAT), {
+    status: 400, message: 'AI Wallet does not take web_search_options, a search the provider runs',
+  });
+  const functions = { messages: question, functions: [{ name: 'search', parameters: { type: 'object' } }] };
+  assert.throws(() => openAiChat.read(functions, URL_CHAT), {
+    status: 400, message: 'AI Wallet does not take functions: send them as tools',
+  });
+  const read = openAiChat.read({ messages: question, functions: [], web_search_options: null }, URL_CHAT).request;
+  assert.equal(read.tools, undefined);
+});
+
+test('a tool message\'s text parts reach the model a part to a line, so `42` and `17` do not read as `4217`', () => {
+  const call = { id: 'call_1', type: 'function', function: { name: 'search', arguments: '{}' } };
+  const messages = [
+    { role: 'user', content: 'How many orders?' },
+    { role: 'assistant', content: null, tool_calls: [call] },
+    {
+      role: 'tool',
+      tool_call_id: 'call_1',
+      content: [{ type: 'text', text: 'open orders: 42' }, { type: 'text', text: 'closed orders: 17' }],
+    },
+  ];
+  const read = openAiChat.read({ messages, tools: TOOLS }, URL_CHAT).request;
+  assert.deepEqual(read.messages[2], {
+    role: 'tool', toolCallId: 'call_1', name: 'search', content: 'open orders: 42\nclosed orders: 17',
+  });
 });

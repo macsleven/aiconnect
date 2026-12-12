@@ -110,6 +110,17 @@ test('the conversation loop runs a tool the account asks for, then streams its f
   assert.equal((calls[0].body.tools as unknown[]).length, 1);
 });
 
+test('one tool call at a time sends parallel_tool_calls with the tools, and never without them', async () => {
+  const { fetch, calls } = played([stream(TEXT_ANSWER), stream(TEXT_ANSWER)]);
+  const session = webSession(config(fetch));
+  const tools = [{ name: 'search', description: 'Search the books', inputSchema: { type: 'object' } }];
+  const messages = [{ role: 'user' as const, content: 'A calm book' }];
+  await session.chat({ messages, tools, options: { parallelToolCalls: false } });
+  await session.chat({ messages, options: { parallelToolCalls: false } });
+  assert.equal(calls[0].body.parallel_tool_calls, false);
+  assert.equal(Object.hasOwn(calls[1].body, 'parallel_tool_calls'), false);
+});
+
 // A tool source that keeps the calls it ran.
 function searchTools(): ToolSource & { ran: unknown[] } {
   const ran: unknown[] = [];
@@ -264,11 +275,112 @@ test('a 401 renews the credential once, and a second 401 signs the visitor out o
   assert.equal(dead.calls.length, 1);
 });
 
+// OpenRouter's 403s, as https://openrouter.ai/docs/api-reference/errors writes them: `error.code` is the status.
+const FLAGGED = {
+  code: 403, message: 'Your chosen model requires moderation and your input was flagged',
+  metadata: {
+    reasons: ['harassment'], flagged_input: 'a question', provider_name: 'OpenAI', model_slug: 'openai/gpt-4o',
+  },
+};
+const BUDGET_SPENT = {
+  code: 403, message: 'Budget limit exceeded (weekly limit). Contact your org admin',
+  metadata: { limit_source: 'openrouter_key_limit', limit_usd: 5, spend_usd: 5 },
+};
+
+test('a 403 keeps the credential: a flagged question is refused, and a spent budget reads as a limit', async () => {
+  const refused: WebCredential[] = [];
+  const onRefused = (credential: WebCredential) => refused.push(credential);
+  const answers: [typeof FLAGGED | typeof BUDGET_SPENT, string][] = [
+    [FLAGGED, 'provider_refused'], [BUDGET_SPENT, 'account_limit'],
+  ];
+  for (const [error, code] of answers) {
+    const { fetch } = played([Response.json({ error }, { status: 403 })]);
+    await assert.rejects(webSession(config(fetch, { onRefused })).chat({ messages: [] }), {
+      status: 403, message: `OpenRouter: ${error.message}`, code,
+    });
+  }
+  assert.deepEqual(refused, []);
+});
+
+test('a 403 the provider sends inside the stream before any text refuses the question', async () => {
+  const blocked = {
+    id: 'gen-1', object: 'chat.completion.chunk',
+    error: {
+      code: 403, message: 'Blocked by the model\'s content filter',
+      metadata: { error_type: 'content_policy_violation' },
+    },
+    choices: [{ index: 0, delta: { content: '' }, finish_reason: 'error' }],
+  };
+  const answers: [unknown, string][] = [
+    [blocked, 'provider_refused'], [{ ...blocked, error: BUDGET_SPENT }, 'account_limit'],
+  ];
+  for (const [event, code] of answers) {
+    const { fetch } = played([stream([event])]);
+    await assert.rejects(webSession(config(fetch)).chat({ messages: [] }), { status: 403, code });
+  }
+});
+
 test('an error the provider sends inside the stream stops the answer with its message', async () => {
   const { fetch } = played([stream([TEXT_ANSWER[0], { error: { code: 502, message: 'Upstream stopped' } }])]);
   await assert.rejects(webSession(config(fetch)).chat({ messages: [] }), {
     status: 502, message: 'OpenRouter: Upstream stopped', code: 'answer_interrupted',
   });
+});
+
+function eventsOf(events: unknown[]): string {
+  return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
+}
+
+// A body that closes after its events with neither `[DONE]` nor, unless an event gives one, a finish reason.
+function closedStream(events: unknown[]): Response {
+  return new Response(eventsOf(events), { headers: { 'content-type': 'text/event-stream' } });
+}
+
+// A body that sends its events and stays open, as a provider still answering does, and says whether the page
+// cancelled it.
+function openStream(events: unknown[]): { response: Response; cancelled: () => boolean } {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start: (controller) => controller.enqueue(new TextEncoder().encode(eventsOf(events))),
+    cancel: () => {
+      cancelled = true;
+    },
+  });
+  const response = new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  return { response, cancelled: () => cancelled };
+}
+
+test('a stream that closes without a finish reason or [DONE] is interrupted, and its text was streamed', async () => {
+  const streamed: string[] = [];
+  const { fetch } = played([closedStream([TEXT_ANSWER[0]])]);
+  await assert.rejects(webSession(config(fetch)).chat({
+    messages: [], onText: (delta) => streamed.push(delta),
+  }), { code: 'answer_interrupted', message: 'OpenRouter: the answer ended without a finish signal' });
+  assert.deepEqual(streamed, ['Read ']);
+});
+
+test('a finish reason without [DONE] completes the answer', async () => {
+  const { fetch } = played([closedStream([TEXT_ANSWER[1]])]);
+  const response = await webSession(config(fetch)).chat({ messages: [] });
+  assert.equal(response.message.content, 'Piranesi.');
+  assert.equal(response.finishReason, 'stop');
+});
+
+test('an error event after text, and an onText that throws, cancel the provider\'s stream', async () => {
+  const failed = openStream([TEXT_ANSWER[0], { error: { message: 'Provider overloaded', code: 502 } }]);
+  await assert.rejects(webSession(config(played([failed.response]).fetch)).chat({ messages: [] }), {
+    code: 'answer_interrupted',
+  });
+  assert.equal(failed.cancelled(), true);
+
+  const thrown = openStream([TEXT_ANSWER[0]]);
+  await assert.rejects(webSession(config(played([thrown.response]).fetch)).chat({
+    messages: [],
+    onText: () => {
+      throw new Error('the page could not show the text');
+    },
+  }), { code: 'answer_interrupted' });
+  assert.equal(thrown.cancelled(), true);
 });
 
 test('a provider the page cannot reach, and a stream cut after text, fail with their codes', async () => {

@@ -34,16 +34,32 @@ export interface WebSessionConfig {
 // The characters of a refusal's body read for its message.
 const ERROR_DETAIL_LENGTH = 300;
 
+interface ProviderError {
+  message?: unknown;
+  code?: unknown;
+  metadata?: { limit_source?: unknown };
+}
+
+// The code that names a refusal more precisely than its status: the gateway's `error.code`, or for OpenRouter,
+// whose `error.code` is the status, the budget that stopped the request (`metadata.limit_source`).
+function providerCodeOf(detail: ProviderError | undefined): string | undefined {
+  if (typeof detail?.code === 'string') {
+    return detail.code;
+  }
+  const source = detail?.metadata?.limit_source;
+  return typeof source === 'string' ? source : undefined;
+}
+
 // The message OpenRouter and the plan gateway both put in `error.message`, or the start of the body, and
-// the gateway's `error.code`, by which the chat tells a plan without a subscription from other refusals.
+// the code of `providerCodeOf`, by which the chat tells a plan without a subscription from other refusals.
 async function refusalOf(config: WebSessionConfig, response: Response): Promise<WalletRequestError> {
   const text = (await response.text().catch(() => '')).slice(0, 4096);
   let message = text.slice(0, ERROR_DETAIL_LENGTH);
   let code: string | undefined;
   try {
-    const detail = (JSON.parse(text) as { error?: { message?: unknown; code?: unknown } }).error;
+    const detail = (JSON.parse(text) as { error?: ProviderError }).error;
     message = typeof detail?.message === 'string' ? detail.message : message;
-    code = typeof detail?.code === 'string' ? detail.code : undefined;
+    code = providerCodeOf(detail);
   } catch {
     // The body is not JSON; its start stands as the message.
   }
@@ -55,6 +71,13 @@ async function refusalOf(config: WebSessionConfig, response: Response): Promise<
 
 // The status of a provider the page could not reach.
 const UNREACHABLE_STATUS = 502;
+
+// The failure of a call the page could not send, as on a network failure: a chat call, or the renewal of a
+// TensorPass plan token (tensorPassAccount.ts).
+export function unreachable(providerName: string, failure: unknown): WalletRequestError {
+  const message = failure instanceof Error ? failure.message : String(failure);
+  return new WalletRequestError(`${providerName}: ${message}`, UNREACHABLE_STATUS, undefined, 'provider_unreachable');
+}
 
 // The header that carries a credential to its provider: an OpenRouter key or a TensorPass plan token.
 export function bearerOf(credential: WebCredential | null): Record<string, string> {
@@ -80,10 +103,7 @@ async function send(
     if (request.signal?.aborted) {
       throw failure;
     }
-    const message = failure instanceof Error ? failure.message : String(failure);
-    throw new WalletRequestError(
-      `${config.providerName}: ${message}`, UNREACHABLE_STATUS, undefined, 'provider_unreachable',
-    );
+    throw unreachable(config.providerName, failure);
   }
 }
 
@@ -110,12 +130,11 @@ async function answered(config: WebSessionConfig, request: ChatRequest): Promise
 // A provider that fails after the stream opened sends an event with `error` in place of a chunk. Once text
 // arrived, the answer was cut in the middle.
 function throwStreamError(config: WebSessionConfig, event: Record<string, unknown>, started: boolean): void {
-  const failure = event.error as { message?: unknown; code?: unknown } | undefined;
+  const failure = event.error as ProviderError | undefined;
   if (failure) {
     const message = typeof failure.message === 'string' ? failure.message : 'the answer stopped';
     const status = typeof failure.code === 'number' ? failure.code : UNREACHABLE_STATUS;
-    const providerCode = typeof failure.code === 'string' ? failure.code : undefined;
-    const code = started ? 'answer_interrupted' : refusalCodeOf(status, providerCode);
+    const code = started ? 'answer_interrupted' : refusalCodeOf(status, providerCodeOf(failure));
     throw new WalletRequestError(`${config.providerName}: ${message}`, status, undefined, code);
   }
 }
@@ -129,6 +148,10 @@ function brokenStream(config: WebSessionConfig, failure: unknown, started: boole
   return new WalletRequestError(`${config.providerName}: ${message}`, UNREACHABLE_STATUS, undefined, code);
 }
 
+// OpenRouter and the plan gateway end an answer with a finish reason, then `[DONE]`. A body that closes with
+// neither was cut off: the text already streamed stays, and the answer is interrupted.
+const NO_FINISH_SIGNAL = 'the answer ended without a finish signal';
+
 async function chat(config: WebSessionConfig, request: ChatRequest): Promise<ChatResponse> {
   const response = await answered(config, request);
   const answer = new AnswerAssembly(config.model);
@@ -139,20 +162,29 @@ async function chat(config: WebSessionConfig, request: ChatRequest): Promise<Cha
       request.onStart?.({ providerName: config.providerName, model: answer.model });
     }
   };
+  const events = serverSentEvents(response);
   try {
-    for await (const event of serverSentEvents(response)) {
-      throwStreamError(config, event, started);
-      const text = answer.add(event as Chunk);
+    let next = await events.next();
+    for (; !next.done; next = await events.next()) {
+      throwStreamError(config, next.value, started);
+      const text = answer.add(next.value as Chunk);
       if (text) {
         start();
         request.onText?.(text);
       }
+    }
+    if (!next.value && !answer.hasFinishReason()) {
+      throw brokenStream(config, new Error(NO_FINISH_SIGNAL), started);
     }
     start();
     return answer.response();
   } catch (failure) {
     throw failure instanceof WalletRequestError || request.signal?.aborted
       ? failure : brokenStream(config, failure, started);
+  } finally {
+    // A loop left by a throw, an error event or an `onText` that fails, leaves the reader suspended, so it is
+    // ended here: its own `finally` cancels the provider's stream, which stops the answer and its billing.
+    await events.return(false);
   }
 }
 

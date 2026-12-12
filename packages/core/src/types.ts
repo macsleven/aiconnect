@@ -52,7 +52,8 @@ export interface AssistantMessage {
   toolCalls?: ToolCall[];
 }
 
-// A tool's result. It holds parts only when it carries an image, and text otherwise. `textOf` reads its text.
+// A tool's result. It holds parts only when it carries an image, and text otherwise. Its text parts read a block to a
+// line (`toolResultText` in toolResults.ts).
 export interface ToolMessage {
   role: 'tool';
   toolCallId: string;
@@ -84,13 +85,16 @@ export interface ResponseFormat {
 export type GenerationHint = 'maxTokens' | 'temperature' | 'topP' | 'stop';
 
 // What the site asks of the answer. The hints above are left out where the account refuses them;
-// a tool choice and a response format always reach the provider.
+// a tool choice and a response format always reach the provider. `parallelToolCalls: false` asks the account for one
+// tool call at a time, and `AiConnect.fetch` gives the app only the first call of an answer that still holds several.
 export interface GenerationOptions {
   maxTokens?: number;
   temperature?: number;
   topP?: number;
   stop?: string[];
   toolChoice?: ToolChoice;
+  // False when the answer may call at most one tool, as an app whose tools depend on each other asks.
+  parallelToolCalls?: boolean;
   responseFormat?: ResponseFormat;
 }
 

@@ -2,8 +2,9 @@
 // into the wallet's chat format, and writing the wallet's answer back the way the provider's own
 // servers write it, streamed or whole, with errors in the provider's shape.
 
-import { dataUrl, inlineData, isTextFile, PDF_TYPE, textOf } from '../chatContent.ts';
+import { dataUrl, inlineData, isTextFile, PDF_TYPE } from '../chatContent.ts';
 import { parseToolArguments } from '../toolArguments.ts';
+import { toolResultText } from '../toolResults.ts';
 import type {
   ChatRequest, ChatResponse, ContentPart, FilePart, JsonSchema, ToolChoice, ToolDefinition, ToolResultPart,
 } from '../types.ts';
@@ -37,7 +38,7 @@ export interface WireProtocol {
   body(response: ChatResponse, context: AnswerContext): unknown;
   error(error: WalletRequestError): unknown;
   // How the protocol reports a failure after the stream started; without it the stream breaks.
-  streamError?(error: WalletRequestError): StreamError;
+  streamError?(error: WalletRequestError, context: AnswerContext): StreamError;
 }
 
 // A function the SDK declares without parameters takes an empty object.
@@ -56,8 +57,34 @@ export function errorType(status: number): string {
   return ERROR_TYPES[status] ?? 'api_error';
 }
 
+// A wallet's answer holds its text, not the likelihood of each token, so a request for them would come back without
+// them.
+export const LOGPROBS = 'logprobs: its answers carry no token likelihoods';
+
 export function unsupported(what: string): WalletRequestError {
   return new WalletRequestError(`AI Wallet does not take ${what}`, 400);
+}
+
+// A request whose field holds a value of the wrong shape, which the provider answers with a 400 naming the field.
+export function invalidField(field: string, expected: string): WalletRequestError {
+  return new WalletRequestError(`The field ${field} of the request is not ${expected}`, 400);
+}
+
+function isObject(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// The objects of a list the request holds, none when the field is missing or null. Any other value is the app's
+// mistake: read as a list it would throw a TypeError, a 500 the SDKs try again, and a string would read as its
+// characters.
+export function objectList<T>(value: T[] | null | undefined, field: string): T[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value) || !value.every(isObject)) {
+    throw invalidField(field, 'a list of objects');
+  }
+  return value;
 }
 
 // A tool choice that names no tool: the mode a list of allowed tools comes with.
@@ -99,16 +126,16 @@ export function filePart(url: string | undefined, name: string | undefined): Fil
   return { type: 'file', url: dataUrl(inline), name: name || 'attachment' };
 }
 
-// A tool result as the wallet's chat format holds it: its text, or its text and images as parts when it holds an
-// image. A file inside a tool result is refused, since the chat format has no place for it: dropped, it would leave
-// the model reading a result without it, or an empty one. Whether the connection takes the images is checked once
-// the site is connected (walletFetch.ts).
+// A tool result as the wallet's chat format holds it: its text, a block to a line, or its text and images as parts
+// when it holds an image. A file inside a tool result is refused, since the chat format has no place for it: dropped,
+// it would leave the model reading a result without it, or an empty one. Whether the connection takes the images is
+// checked once the site is connected (walletFetch.ts).
 export function toolResultContent(parts: ContentPart[]): string | ToolResultPart[] {
   if (parts.some((part) => part.type === 'file')) {
     throw unsupported('files inside tool results');
   }
   const resultParts = parts as ToolResultPart[];
-  return resultParts.some((part) => part.type === 'image') ? resultParts : textOf(resultParts);
+  return resultParts.some((part) => part.type === 'image') ? resultParts : toolResultText(resultParts);
 }
 
 // A single text stays a string; images, files or several parts stay parts.

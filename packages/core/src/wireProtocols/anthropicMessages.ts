@@ -7,15 +7,16 @@
 
 import { dataUrl, encodeBase64Text, textOf } from '../chatContent.ts';
 import type {
-  ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ToolCall, ToolChoice, ToolDefinition,
-  ToolResultPart, Usage,
+  ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ResponseFormat, ToolCall, ToolChoice,
+  ToolDefinition, ToolResultPart, Usage,
 } from '../types.ts';
 import { toolError } from '../toolError.ts';
+import { toolResultText } from '../toolResults.ts';
 import type { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
-  EMPTY_PARAMETERS, errorType, filePart, toolNameOf, toolResultContent, unsupported, userContent,
+  EMPTY_PARAMETERS, errorType, filePart, objectList, toolNameOf, toolResultContent, unsupported, userContent,
 } from './wireProtocol.ts';
 import type { AnswerContext, WireProtocol, WireRequest } from './wireProtocol.ts';
 
@@ -44,18 +45,24 @@ interface WireTool {
   input_schema?: JsonSchema;
 }
 
+interface OutputFormat {
+  type: string;
+  schema?: JsonSchema;
+}
+
 interface MessagesBody {
   system?: string | WireBlock[];
   messages?: WireMessage[];
   tools?: WireTool[];
-  tool_choice?: { type: string; name?: string };
-  output_config?: { format?: { type: string; schema?: JsonSchema } };
-  output_format?: { type: string; schema?: JsonSchema };
+  tool_choice?: { type: string; name?: string; disable_parallel_tool_use?: boolean };
+  output_config?: { format?: OutputFormat | null };
+  output_format?: OutputFormat | null;
   max_tokens?: number;
   temperature?: number;
   top_p?: number;
   stop_sequences?: string[];
   stream?: boolean;
+  mcp_servers?: unknown[];
 }
 
 const STOP_REASONS: Record<FinishReason, string> = {
@@ -74,11 +81,11 @@ const TOOL_CHOICES: Record<string, ToolChoice> = { auto: 'auto', any: 'required'
 // counted nothing.
 const NOTHING_COUNTED = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
 
-function blocksOf(content: string | WireBlock[] | undefined): WireBlock[] {
+function blocksOf(content: string | WireBlock[] | undefined, field = 'content'): WireBlock[] {
   if (typeof content === 'string') {
     return content ? [{ type: 'text', text: content }] : [];
   }
-  return (content ?? []).filter((block) => !SKIPPED_BLOCKS.has(block.type));
+  return objectList(content, field).filter((block) => !SKIPPED_BLOCKS.has(block.type));
 }
 
 function imageUrl(source: NonNullable<WireBlock['source']>): string {
@@ -122,7 +129,7 @@ function failedResult(result: string | ToolResultPart[]): string | ToolResultPar
   if (typeof result === 'string') {
     return toolError(result);
   }
-  return [{ type: 'text', text: toolError(textOf(result)) }, ...result.filter((part) => part.type === 'image')];
+  return [{ type: 'text', text: toolError(toolResultText(result)) }, ...result.filter((part) => part.type === 'image')];
 }
 
 // A user turn carries the results of the previous tool calls first, then what the user wrote.
@@ -149,15 +156,18 @@ function readAssistant(blocks: WireBlock[], names: Map<string, string>): ChatMes
 
 function readMessages(body: MessagesBody): ChatMessage[] {
   const names = new Map<string, string>();
-  const system = textOf(blocksOf(body.system).map(partOf));
-  const conversation = (body.messages ?? []).flatMap((message) => (message.role === 'assistant'
+  const system = textOf(blocksOf(body.system, 'system').map(partOf));
+  const conversation = objectList(body.messages, 'messages').flatMap((message) => (message.role === 'assistant'
     ? [readAssistant(blocksOf(message.content), names)]
     : readUser(blocksOf(message.content), names)));
   return system ? [{ role: 'system', content: system }, ...conversation] : conversation;
 }
 
-function readTools(tools?: WireTool[]): ToolDefinition[] | undefined {
-  return tools?.map((tool) => {
+function readTools(tools?: WireTool[] | null): ToolDefinition[] | undefined {
+  if (tools === undefined || tools === null) {
+    return undefined;
+  }
+  return objectList(tools, 'tools').map((tool) => {
     if (tool.type && tool.type !== 'custom') {
       throw unsupported(`the ${tool.type} tool`);
     }
@@ -183,9 +193,28 @@ function readToolChoice(choice: MessagesBody['tool_choice']): ToolChoice | undef
   return TOOL_CHOICES[choice.type];
 }
 
+// Anthropic takes one output format, an answer in JSON that follows a schema, and answers 400 to any other type.
+function readFormat(format: OutputFormat | null | undefined): ResponseFormat | undefined {
+  if (!format) {
+    return undefined;
+  }
+  if (format.type !== 'json_schema') {
+    throw unsupported(`the ${format.type} output format`);
+  }
+  return { type: 'json', schema: format.schema };
+}
+
+// The fields the wallet cannot honour, refused with a 400. MCP servers give the model tools the provider calls itself,
+// outside `tools`, where such a tool is refused, so the model would answer without them.
+function refuseUntakenFields(body: MessagesBody): void {
+  if (body.mcp_servers?.length) {
+    throw unsupported('mcp_servers, whose tools the provider calls');
+  }
+}
+
 function read(raw: Record<string, unknown>): WireRequest {
   const body = raw as MessagesBody;
-  const format = body.output_config?.format ?? body.output_format;
+  refuseUntakenFields(body);
   return {
     request: {
       messages: readMessages(body),
@@ -196,7 +225,9 @@ function read(raw: Record<string, unknown>): WireRequest {
         topP: body.top_p,
         stop: body.stop_sequences,
         toolChoice: readToolChoice(body.tool_choice),
-        responseFormat: format ? { type: 'json', schema: format.schema } : undefined,
+        // Anthropic asks for at most one tool use through the tool choice.
+        parallelToolCalls: body.tool_choice?.disable_parallel_tool_use ? false : undefined,
+        responseFormat: readFormat(body.output_config?.format ?? body.output_format),
       },
     },
     stream: body.stream === true,

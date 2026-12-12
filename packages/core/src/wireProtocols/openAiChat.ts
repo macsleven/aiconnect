@@ -7,11 +7,13 @@ import type {
   ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ResponseFormat, ToolCall, ToolChoice,
   ToolDefinition, Usage,
 } from '../types.ts';
+import { toolResultText } from '../toolResults.ts';
 import type { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
-  EMPTY_PARAMETERS, allowedToolUse, errorType, filePart, requestToolArguments, toolNameOf, unsupported, userContent,
+  EMPTY_PARAMETERS, LOGPROBS, allowedToolUse, errorType, filePart, invalidField, objectList, requestToolArguments,
+  toolNameOf, unsupported, userContent,
 } from './wireProtocol.ts';
 import type { AnswerContext, ToolUse, WireProtocol, WireRequest } from './wireProtocol.ts';
 
@@ -65,11 +67,16 @@ interface ChatBody {
   max_tokens?: number;
   max_completion_tokens?: number;
   temperature?: number;
+  logprobs?: boolean;
   top_p?: number;
   stop?: string | string[];
   n?: number;
+  modalities?: string[];
+  parallel_tool_calls?: boolean;
   stream?: boolean;
   stream_options?: { include_usage?: boolean };
+  web_search_options?: Record<string, unknown> | null;
+  functions?: unknown[];
 }
 
 const FINISH_REASONS: Record<FinishReason, string> = {
@@ -99,7 +106,7 @@ function partsOf(content: WireMessage['content']): ContentPart[] {
   if (typeof content === 'string') {
     return content ? [{ type: 'text', text: content }] : [];
   }
-  return (content ?? []).map(partOf);
+  return objectList(content, 'content').map(partOf);
 }
 
 // A chat completions tool message holds text only (`ChatCompletionToolMessageParam` in the OpenAI SDK), so OpenAI
@@ -112,13 +119,16 @@ function toolMessageText(parts: ContentPart[]): string {
   if (parts.some((part) => part.type === 'file')) {
     throw unsupported('files inside tool results');
   }
-  return textOf(parts);
+  return toolResultText(parts);
 }
 
 function assistantMessage(message: WireMessage, names: Map<string, string>): ChatMessage {
-  const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((call) => ({
-    id: call.id, name: call.function.name, arguments: requestToolArguments(call.function.arguments),
-  }));
+  const toolCalls: ToolCall[] = objectList(message.tool_calls, 'tool_calls').map((call) => {
+    if (typeof call.function !== 'object' || call.function === null) {
+      throw invalidField('tool_calls.function', 'an object');
+    }
+    return { id: call.id, name: call.function.name, arguments: requestToolArguments(call.function.arguments) };
+  });
   toolCalls.forEach((call) => names.set(call.id, call.name));
   // A refused answer comes back with its words in `refusal` and no content. They stay in the conversation, as the
   // words of a refusal part do, so the model reads what it answered.
@@ -148,8 +158,11 @@ function readMessages(messages: WireMessage[]): ChatMessage[] {
   });
 }
 
-function readTools(tools?: WireTool[]): ToolDefinition[] | undefined {
-  return tools?.map((tool) => {
+function readTools(tools?: WireTool[] | null): ToolDefinition[] | undefined {
+  if (tools === undefined || tools === null) {
+    return undefined;
+  }
+  return objectList(tools, 'tools').map((tool) => {
     if (tool.type !== 'function' || !tool.function) {
       throw unsupported(`${tool.type} tools`);
     }
@@ -177,7 +190,7 @@ function readAllowedTools(allowed: AllowedTools | undefined, tools: ToolDefiniti
   if (mode !== 'auto' && mode !== 'required') {
     throw unsupported(`the ${mode ?? 'missing'} mode of allowed_tools`);
   }
-  const names = (allowed?.tools ?? []).map((entry) => {
+  const names = objectList(allowed?.tools, 'allowed_tools.tools').map((entry) => {
     if (entry.type !== 'function') {
       throw unsupported(`${entry.type} tools in allowed_tools`);
     }
@@ -208,15 +221,41 @@ function readFormat(format?: WireFormat): ResponseFormat | undefined {
   return { type: 'json', ...format.json_schema };
 }
 
-function read(body: Record<string, unknown>): WireRequest {
-  const chat = body as ChatBody;
+// A web search the provider runs, and functions in the form chat completions had before `tools`, give the model tools
+// outside `tools`. The model would answer without them, so they are refused as a search tool in `tools` is in the other
+// protocols.
+function refuseToolsOutsideTools(chat: ChatBody): void {
+  if (chat.web_search_options) {
+    throw unsupported('web_search_options, a search the provider runs');
+  }
+  if (chat.functions?.length) {
+    throw unsupported('functions: send them as tools');
+  }
+}
+
+// The fields the wallet cannot honour, each refused with a 400 where the answer would come back without what it asks.
+function refuseUntakenFields(chat: ChatBody): void {
+  if (chat.logprobs) {
+    throw unsupported(LOGPROBS);
+  }
   if ((chat.n ?? 1) > 1) {
     throw unsupported('several choices per request');
   }
+  // The wallet answers in text: an answer asked for in audio would come back without its audio.
+  const spoken = chat.modalities?.find((modality) => modality !== 'text');
+  if (spoken) {
+    throw unsupported(`answers in ${spoken}; ask for text and turn it into speech on the page`);
+  }
+  refuseToolsOutsideTools(chat);
+}
+
+function read(body: Record<string, unknown>): WireRequest {
+  const chat = body as ChatBody;
+  refuseUntakenFields(chat);
   const { tools, toolChoice } = readToolUse(chat);
   return {
     request: {
-      messages: readMessages(chat.messages ?? []),
+      messages: readMessages(objectList(chat.messages, 'messages')),
       tools,
       options: {
         maxTokens: chat.max_completion_tokens ?? chat.max_tokens,
@@ -224,6 +263,7 @@ function read(body: Record<string, unknown>): WireRequest {
         topP: chat.top_p,
         stop: typeof chat.stop === 'string' ? [chat.stop] : chat.stop,
         toolChoice,
+        parallelToolCalls: chat.parallel_tool_calls,
         responseFormat: readFormat(chat.response_format),
       },
     },

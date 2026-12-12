@@ -29,7 +29,7 @@ import { useModuleHandle } from './parts/useModuleHandle.ts';
 import type { ModuleChat } from './parts/useModuleChat.ts';
 import type { AiModuleProps } from './types.ts';
 
-export type AiSearchProps = Omit<AiModuleProps, 'title' | 'intro'>;
+export type AiSearchProps = Omit<AiModuleProps, 'title' | 'intro' | 'persist'>;
 
 // The answer's card: the answer, or the connection step while the question waits for it, then the
 // account that answers once the visitor's AI is connected.
@@ -48,7 +48,9 @@ function SearchResult(view: TurnView & { chat: ModuleChat }) {
           linkAllowed={chat.linkAllowed} attachments={turn.attachments ?? []} />
       ) : <ConnectStep pending compact />}
       {offersPlans ? <PlanOffer onActive={chat.retry} /> : null}
-      {chat.error && !offersPlans ? <AnswerError error={chat.error} onRetry={chat.retry} /> : null}
+      {chat.error && !offersPlans ? (
+        <AnswerError error={chat.error} onRetry={chat.retry} refusal={chat.refusal} />
+      ) : null}
       {state.status === 'connected' ? (
         <footer className="aic-search-foot"><AccountBadge live={chat.busy} /></footer>
       ) : null}
@@ -140,7 +142,8 @@ function SearchBar({ bar, input, chat, started, placeholder, analytics, voice }:
 
 export function AiSearch({ ref, ...props }: AiSearchProps) {
   const { moduleMessages } = useAiConnect();
-  const chat = useModuleChat(props);
+  // A search answers one question at a time, so it keeps none across pages, even from props spread in for a chat.
+  const chat = useModuleChat({ ...props, persist: undefined });
   const bar = useSearchBar(chat);
   // The search field, which the module's controls hand the focus to when they leave.
   const input = useRef<HTMLInputElement>(null);
