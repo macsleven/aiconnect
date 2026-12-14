@@ -45,9 +45,9 @@ function heldFirstSession(stopped: { text: string } | 'error', ...answers: strin
 }
 
 // The hook of a page connected to the session, with its turns and transcript.
-function useConnectedChat(session: ProviderSession) {
+function useConnectedChat(session: ProviderSession, options: Partial<UseAiChatOptions> = {}) {
   connect(session);
-  const chat = useAiChat({ system: 'You answer about books.' });
+  const chat = useAiChat({ system: 'You answer about books.', ...options });
   // The cells in the hook's order: the key its conversation is kept under, the refs of the transcript, the running
   // answer and the guard, then the states of the guard, the turns, the busy flag and the failure.
   return {
@@ -512,4 +512,23 @@ test('a failed answer keeps the very error the session threw as its cause', asyn
   const failure = cells.values[7] as AnswerFailure;
   assert.equal(failure.cause, refused);
   assert.equal(failure.code, 'account_no_credit');
+});
+
+test('a question over the length cap tells the visitor it is too long, and asks the model nothing', async () => {
+  const { session, requests } = bookSession('Try Piranesi.');
+  const { chat, turns, transcript } = useConnectedChat(session);
+  await chat.send(`Here is the error I get: ${'at render (app.js:12:4) '.repeat(90)}`);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(turns().map(({ blocked, answer: text }) => ({ blocked, text })), [
+    { blocked: 'question', text: builtInModuleMessages.en.guardTooLong },
+  ]);
+  assert.notEqual(builtInModuleMessages.en.guardTooLong, builtInModuleMessages.en.guardQuestion);
+  assert.equal(transcript().length, 1);
+});
+
+test('a site\'s own safe answer still replaces the words of a question over the length cap', async () => {
+  const { session } = bookSession('Try Piranesi.');
+  const { chat, turns } = useConnectedChat(session, { guards: { safeAnswer: 'Ask about our books.' } });
+  await chat.send('a'.repeat(2001));
+  assert.equal(turns()[0].answer, 'Ask about our books.');
 });

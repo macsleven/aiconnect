@@ -218,13 +218,22 @@ function conversationOf(run: QuestionRun, messages: ChatMessage[]): Conversation
   };
 }
 
+// The module's words for what a guard stopped: a question too long for the chat, any other stopped question, or a
+// stopped answer.
+function stopWords(stop: GuardStop, copy: ModuleMessages): string {
+  if (stop.reason === 'too-long') {
+    return copy.guardTooLong;
+  }
+  return stop.stage === 'question' ? copy.guardQuestion : copy.guardAnswer;
+}
+
 // Shows the safe answer in place of what a guard stopped: the site's own, or the module's words for a
 // stopped question or answer. A stopped answer stays in the transcript as the safe answer, after the steps whose
 // tools ran before it, so the model reads the exchange without the text it should not have written; a stopped
 // question never reaches it. The turn keeps those steps' calls and words, and the safe answer takes the place of the
 // words written since.
 function showStop(stop: GuardStop, run: QuestionRun, copy: ModuleMessages) {
-  const safeAnswer = run.guard.policy.safeAnswer ?? (stop.stage === 'question' ? copy.guardQuestion : copy.guardAnswer);
+  const safeAnswer = run.guard.policy.safeAnswer ?? stopWords(stop, copy);
   const takeBack = run.turn.takeBackText();
   run.writes.updateTurn((turn) => {
     const kept = takeBack(turn);
