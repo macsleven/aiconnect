@@ -151,6 +151,32 @@ test('a refusal of the gateway ends the free answers with its code until its ret
   assert.ok(free.state()?.session);
 });
 
+test('two open pages of the site both give the free answers back once their time is over', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const storage = mapStorage();
+  const first = freeAnswers({ left: 0, calls: [] }, storage);
+  await assert.rejects(first.free.state()!.session!.chat(question), { code: 'free_used' });
+  const second = freeAnswers({ left: 0, calls: [] }, storage);
+  assert.equal(second.free.state()?.ended, 'free_used');
+  const before = [first.changes(), second.changes()];
+
+  t.mock.timers.tick(7_300_000);
+  assert.deepEqual([first.changes(), second.changes()], before.map((count) => count + 1));
+  assert.ok(first.free.state()?.session);
+  assert.ok(second.free.state()?.session);
+});
+
+test('a page whose browser refuses storage gives the free answers back once their time is over', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const free = new FreeAnswers({ gateway: GATEWAY, siteKey: SITE_KEY, onChange: () => undefined,
+    fetch: gateway({ left: 0, calls: [] }), storage: null });
+  await assert.rejects(free.state()!.session!.chat(question), { code: 'free_used' });
+  t.mock.timers.tick(7_100_000);
+  assert.equal(free.state()?.ended, 'free_used');
+  t.mock.timers.tick(200_000);
+  assert.ok(free.state()?.session);
+});
+
 test('a pass the gateway no longer takes is replaced once', async () => {
   const played: Played = { left: 3, calls: [] };
   const { free } = freeAnswers(played);

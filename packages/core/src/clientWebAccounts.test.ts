@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { AiConnect } from './client.ts';
 import type { ConnectionState } from './connectionState.ts';
+import { FREE_ANSWERS_KEY } from './freeAnswers/freeAnswers.ts';
 import type { WalletLink } from './types.ts';
 import type { WalletProvider } from './walletProvider.ts';
 import { markWindow, SIGN_IN_WAIT_MS } from './webAccounts/signInWindow.ts';
@@ -74,6 +75,23 @@ test('a site key with freeAnswers false offers TensorPass first and no free answ
   assert.equal(state.status, 'noWallet');
   assert.equal(state.status === 'noWallet' && state.free, undefined);
   assert.deepEqual(client.webAccounts, ['tensorpass', 'openrouter']);
+});
+
+test('a page left open gives the free answers back once the time they ended for is over', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const hour = 3_600_000;
+  const ended = { siteKey: 'tpk_site', left: 0, ended: 'free_used', until: Date.now() + hour };
+  pageWithoutWallet(new Map([[FREE_ANSWERS_KEY, JSON.stringify(ended)]]));
+  const client = new AiConnect({ siteKey: 'tpk_site' });
+  const first = settled(client);
+  t.mock.timers.tick(hour / 2);
+  await first;
+  const free = () => (client.state.status === 'noWallet' ? client.state.free : undefined);
+  assert.equal(free()?.ended, 'free_used');
+
+  t.mock.timers.tick(hour);
+  assert.equal(free()?.ended, undefined);
+  assert.equal(free()?.session?.model, 'free');
 });
 
 test('an expired window mark does not trap AiConnect on an unrelated ?code= URL', async () => {

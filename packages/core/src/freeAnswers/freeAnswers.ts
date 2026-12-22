@@ -36,6 +36,8 @@ const MODEL = 'free';
 const PASS_MARGIN_MS = 30_000;
 // How long the page keeps a refusal the gateway sent without `retry-after`.
 const REFUSAL_KEPT_MS = 60 * 60_000;
+// How long after that end the page reads its state again, since a browser may run a timer a little early.
+const RETURN_MARGIN_MS = 1_000;
 // How long the challenge and the pass may each take to answer, so that a request that hangs does not hold later ones.
 const PASS_REQUEST_MS = 30_000;
 // The gateway's refusal of a visitor whose free answers are used.
@@ -129,6 +131,7 @@ export class FreeAnswers {
   private passing: Promise<Response | Pass> | null = null;
   private left: number | null = null;
   private ended: WalletFailureCode | null = null;
+  private until: number | null = null;
   private chatSession: ProviderSession | null = null;
 
   constructor(options: FreeAnswersOptions) {
@@ -305,19 +308,37 @@ export class FreeAnswers {
     this.left = 0;
     this.ended = code;
     if (until !== null) {
+      this.returnAt(until);
       this.keep({ siteKey: this.siteKey, left: 0, ended: code, until });
     }
     this.onChange();
   }
 
+  // Reads the state again once the free answers' end is over, so a page left open offers them again.
+  private returnAt(until: number): void {
+    if (this.until === until) {
+      return;
+    }
+    this.until = until;
+    const timer: unknown = setTimeout(() => this.onChange(), until - this.now() + RETURN_MARGIN_MS);
+    // In Node.js, the timer does not keep the process running.
+    (timer as { unref?: () => void }).unref?.();
+  }
+
   // The count and the refusal an earlier page of the site kept. A refusal past its `until` is forgotten, and the
   // gateway says again what is left. A refusal of this page only stays for the page's life.
   private readKept(): void {
+    if (this.until !== null && this.until <= this.now()) {
+      this.until = null;
+      this.ended = null;
+      this.left = null;
+    }
     const kept = this.readStorage();
     if (!kept || kept.siteKey !== this.siteKey) {
       return;
     }
-    if (kept.ended && (kept.until ?? 0) > this.now()) {
+    if (kept.ended && kept.until && kept.until > this.now()) {
+      this.returnAt(kept.until);
       this.left = 0;
       this.ended = kept.ended;
     } else if (kept.ended) {
