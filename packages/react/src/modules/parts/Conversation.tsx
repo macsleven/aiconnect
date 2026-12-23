@@ -170,7 +170,7 @@ export function Conversation({ chat, intro, suggestions, ...view }: Conversation
         {chat.pendingQuestion ? (
           <li className="aic-turn">
             <Question text={chat.pendingQuestion.text} attachments={chat.pendingQuestion.attachments} />
-            <ConnectStep pending />
+            <ConnectStep pending onSend={chat.sendPending} />
           </li>
         ) : null}
       </ol>

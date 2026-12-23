@@ -47,7 +47,7 @@ function SearchResult(view: TurnView & { chat: ModuleChat }) {
       {turn ? (
         <TurnBody turn={turn} view={view} live={chat.busy} stopped={Boolean(turn.stopped)}
           linkAllowed={chat.linkAllowed} attachments={turn.attachments ?? []} />
-      ) : <ConnectStep pending compact />}
+      ) : <ConnectStep pending compact onSend={chat.sendPending} />}
       {offersPlans ? <PlanOffer onActive={chat.retry} /> : null}
       {chat.error && !offersPlans ? <AnswerError error={chat.error} onRetry={chat.retry} /> : null}
       {state.status === 'connected' ? (

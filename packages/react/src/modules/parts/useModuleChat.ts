@@ -2,7 +2,8 @@
 // question a visitor asks before their AI is connected, with its attachments. On a site with a site key, the question
 // goes out at once to TensorPass's free answers while the visitor has some left. Otherwise that question opens the
 // connect window and stays on screen; it goes out on its own once the wallet connects the site or the
-// visitor signs in on the page, and stays with the connection step while a sign in waits. Signing out of a
+// visitor signs in on the page, and stays with the connection step while a sign in waits. A question that waits when
+// the free answers are back goes out once the visitor sends it, since nobody may be at the page. Signing out of a
 // web account starts the conversation again from the connection step. Another iPhone browser's hand over to
 // Safari carries that question, which comes back in Safari as a draft in the question box (useDraftText.ts). The
 // conversation is kept for the tab's visit under a key named after the module's form (savedConversation.ts).
@@ -14,6 +15,7 @@ import { useAiConnect } from '../../AiConnectProvider.tsx';
 import { useChatKeptUnder } from '../../useAiChat.ts';
 import { useConversationKey } from '../../useKeptConversation.ts';
 import type { ChatVariant } from '../../savedConversation.ts';
+import { freeEnded } from './FreeAnswers.tsx';
 import type { AskedQuestion, ChatTurn } from '../../useAiChat.ts';
 
 export interface ModuleChatOptions {
@@ -59,6 +61,8 @@ function usePendingQuestion(send: (question: AskedQuestion) => Promise<void>) {
   const { client } = useAiConnect();
   const pending = useRef<AskedQuestion | null>(null);
   const connectAfterCheck = useRef(false);
+  // Whether the question waits since the free answers ended.
+  const waitsForVisitor = useRef(false);
   const [pendingQuestion, setPendingQuestion] = useState<AskedQuestion | null>(null);
 
   const keep = useCallback((question: AskedQuestion | null) => {
@@ -74,6 +78,10 @@ function usePendingQuestion(send: (question: AskedQuestion) => Promise<void>) {
     }
     const afterCheck = connectAfterCheck.current;
     connectAfterCheck.current = false;
+    waitsForVisitor.current ||= freeEnded(next);
+    if (next.status !== 'connected' && waitsForVisitor.current) {
+      return;
+    }
     if (answeringState(next)) {
       keep(null);
       void send(question);
@@ -89,10 +97,14 @@ function usePendingQuestion(send: (question: AskedQuestion) => Promise<void>) {
     }
     const { status } = client.state;
     if (answeringState(client.state)) {
+      if (pending.current) {
+        keep(null);
+      }
       void send(asked);
       return;
     }
     keep(asked);
+    waitsForVisitor.current = freeEnded(client.state);
     if (READY_TO_CONNECT.has(status)) {
       void client.connect();
     } else if (status === 'checking') {
@@ -100,8 +112,14 @@ function usePendingQuestion(send: (question: AskedQuestion) => Promise<void>) {
     }
   }, [client, keep, send]);
 
+  const sendPending = useCallback(() => {
+    if (pending.current) {
+      ask(pending.current.text, pending.current.attachments);
+    }
+  }, [ask]);
+
   const forget = useCallback(() => keep(null), [keep]);
-  return { pendingQuestion, ask, forget };
+  return { pendingQuestion, ask, sendPending, forget };
 }
 
 // The question a hand over carried to this page, which arrives once the module is mounted: the server render
@@ -147,7 +165,7 @@ export function useModuleChat({ system, tools, mcp, guards, toolImages, approval
   const toolSource = useMemo(() => tools ?? (mcp ? mcpTools(mcp) : undefined), [tools, mcp]);
   const keptAs = useConversationKey(variant, system);
   const { chat, continueTurn } = useChatKeptUnder({ system, tools: toolSource, guards, toolImages, approval }, keptAs);
-  const { pendingQuestion, ask, forget } = usePendingQuestion(chat.send);
+  const { pendingQuestion, ask, sendPending, forget } = usePendingQuestion(chat.send);
   const draft = useCarriedDraft();
   const { turns, reset: resetChat, dropFailedTurn } = chat;
 
@@ -171,7 +189,7 @@ export function useModuleChat({ system, tools, mcp, guards, toolImages, approval
     }
   }, [turns, ask, dropFailedTurn, continueTurn]);
 
-  return { ...chat, ask, reset, retry, pendingQuestion, draft, keptAs };
+  return { ...chat, ask, reset, retry, pendingQuestion, sendPending, draft, keptAs };
 }
 
 export type ModuleChat = ReturnType<typeof useModuleChat>;

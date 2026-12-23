@@ -14,6 +14,7 @@ import { ProviderMarks } from '../../ProviderMarks.tsx';
 import { AccountMark } from '../../WebAccountStep.tsx';
 import { withAccount } from '../../webAccountMessages.ts';
 import { linkTarget, useLocalAccess, walletStep } from '../../walletStep.ts';
+import { useFocusHandoff } from '../useFocusHandoff.ts';
 import { useActionAttribute } from './moduleAnalytics.ts';
 
 /** The free answers of the state, while no wallet or account answers the page. */
@@ -46,6 +47,13 @@ export function FreeLeft() {
       {left === 1 ? copy.leftOne : copy.left.replace('{count}', String(left))}
     </p>
   );
+}
+
+// The button under a question that waited for the free answers, once they are back.
+export function SendWaiting({ onSend }: { onSend: () => void }) {
+  const { moduleMessages } = useAiConnect();
+  const handoff = useFocusHandoff<HTMLButtonElement>();
+  return <button ref={handoff} type="button" className="aic-button" onClick={onSend}>{moduleMessages.send}</button>;
 }
 
 // The visitor's own AI: AI Wallet as the extension or the app for this device, then the page's other accounts.
