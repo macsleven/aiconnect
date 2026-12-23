@@ -36,6 +36,9 @@ const MODEL = 'free';
 const PASS_MARGIN_MS = 30_000;
 // How long the page keeps a refusal the gateway sent without `retry-after`.
 const REFUSAL_KEPT_MS = 60 * 60_000;
+// When a page left open offers the free answers again if the gateway did not say when they are back: the 3 answers are
+// counted over 24 hours, so they are back by then.
+const RETURN_UNKNOWN_MS = 24 * 60 * 60_000;
 // How long after that end the page reads its state again, since a browser may run a timer a little early.
 const RETURN_MARGIN_MS = 1_000;
 // How long the challenge and the pass may each take to answer, so that a request that hangs does not hold later ones.
@@ -77,6 +80,7 @@ interface Kept {
   left: number;
   ended?: WalletFailureCode;
   until?: number;
+  returns?: number;
 }
 
 const refusalBody = (code: string, message: string) => JSON.stringify({ error: { code, message } });
@@ -131,7 +135,7 @@ export class FreeAnswers {
   private passing: Promise<Response | Pass> | null = null;
   private left: number | null = null;
   private ended: WalletFailureCode | null = null;
-  private until: number | null = null;
+  private returns: number | null = null;
   private chatSession: ProviderSession | null = null;
 
   constructor(options: FreeAnswersOptions) {
@@ -280,10 +284,10 @@ export class FreeAnswers {
     const code = refusalCodeOf(response.status, await codeOf(response));
     if (ENDING.has(code)) {
       const seconds = Number(response.headers.get('retry-after'));
-      const until = this.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1_000 : REFUSAL_KEPT_MS);
+      const wait = Number.isFinite(seconds) && seconds > 0 ? seconds * 1_000 : null;
       // The gateway refused the visitor, so no step goes out with this pass again.
       this.pass = null;
-      this.end(code, until);
+      this.end(code, this.now() + (wait ?? REFUSAL_KEPT_MS), this.now() + (wait ?? RETURN_UNKNOWN_MS));
     }
   }
 
@@ -295,7 +299,7 @@ export class FreeAnswers {
       return;
     }
     if (left <= 0) {
-      this.end('free_used', this.now() + REFUSAL_KEPT_MS);
+      this.end('free_used', this.now() + REFUSAL_KEPT_MS, this.now() + RETURN_UNKNOWN_MS);
       return;
     }
     this.left = left;
@@ -303,24 +307,25 @@ export class FreeAnswers {
     this.onChange();
   }
 
-  // Ends the free answers until `until`, kept for the site's next pages, or for this page only when it is null.
-  private end(code: WalletFailureCode, until: number | null): void {
+  // Ends the free answers until `until` for the site's next pages, and until `returns` for the pages left open, or for
+  // this page's life when `until` is null.
+  private end(code: WalletFailureCode, until: number | null, returns = until): void {
     this.left = 0;
     this.ended = code;
-    if (until !== null) {
-      this.returnAt(until);
-      this.keep({ siteKey: this.siteKey, left: 0, ended: code, until });
+    if (until !== null && returns !== null) {
+      this.returnAt(returns);
+      this.keep({ siteKey: this.siteKey, left: 0, ended: code, until, returns });
     }
     this.onChange();
   }
 
-  // Reads the state again once the free answers' end is over, so a page left open offers them again.
-  private returnAt(until: number): void {
-    if (this.until === until) {
+  // Reads the state again once the free answers are back, so a page left open offers them again.
+  private returnAt(returns: number): void {
+    if (this.returns === returns) {
       return;
     }
-    this.until = until;
-    const timer: unknown = setTimeout(() => this.onChange(), until - this.now() + RETURN_MARGIN_MS);
+    this.returns = returns;
+    const timer: unknown = setTimeout(() => this.onChange(), returns - this.now() + RETURN_MARGIN_MS);
     // In Node.js, the timer does not keep the process running.
     (timer as { unref?: () => void }).unref?.();
   }
@@ -328,8 +333,8 @@ export class FreeAnswers {
   // The count and the refusal an earlier page of the site kept. A refusal past its `until` is forgotten, and the
   // gateway says again what is left. A refusal of this page only stays for the page's life.
   private readKept(): void {
-    if (this.until !== null && this.until <= this.now()) {
-      this.until = null;
+    if (this.returns !== null && this.returns <= this.now()) {
+      this.returns = null;
       this.ended = null;
       this.left = null;
     }
@@ -338,7 +343,7 @@ export class FreeAnswers {
       return;
     }
     if (kept.ended && kept.until && kept.until > this.now()) {
-      this.returnAt(kept.until);
+      this.returnAt(kept.returns ?? kept.until);
       this.left = 0;
       this.ended = kept.ended;
     } else if (kept.ended) {

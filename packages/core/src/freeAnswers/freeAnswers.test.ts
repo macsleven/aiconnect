@@ -166,6 +166,19 @@ test('two open pages of the site both give the free answers back once their time
   assert.ok(second.free.state()?.session);
 });
 
+test('after the last free answer, a page left open offers them again a day later, not an hour', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const { free, changes } = freeAnswers({ left: 1, calls: [] });
+  await free.state()!.session!.chat(question);
+  assert.equal(free.state()?.ended, 'free_used');
+  const before = changes();
+  t.mock.timers.tick(23 * 3_600_000);
+  assert.equal(changes(), before);
+  t.mock.timers.tick(3_700_000);
+  assert.equal(changes(), before + 1);
+  assert.ok(free.state()?.session);
+});
+
 test('a page whose browser refuses storage gives the free answers back once their time is over', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const free = new FreeAnswers({ gateway: GATEWAY, siteKey: SITE_KEY, onChange: () => undefined,
